@@ -1,5 +1,20 @@
 #include "../include/simulator.h"
 
+#include <cstdio>
+#include <cstdlib>
+
+// Opt-in profiling (set ES_PROFILE=1): per-block time, dumped to es_profile.log about once a second.
+namespace {
+    using Clock = std::chrono::steady_clock;
+    const bool g_prof = std::getenv("ES_PROFILE") != nullptr;
+    double g_acc[5] = {};          // solver, updates, cylinders+fluid, synth write, rest
+    long long g_steps = 0, g_frames = 0, g_frameUs = 0;
+    Clock::time_point g_last = Clock::now();
+    inline double us(Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration<double, std::micro>(b - a).count();
+    }
+}
+
 Simulator::Simulator() {
     m_engine = nullptr;
     m_vehicle = nullptr;
@@ -100,15 +115,40 @@ bool Simulator::simulateStep() {
             std::chrono::duration_cast<std::chrono::microseconds>(s1 - m_simulationStart).count();
         m_physicsProcessingTime = m_physicsProcessingTime * 0.98 + 0.02 * lastFrame;
 
+        if (g_prof) {
+            ++g_frames;
+            g_frameUs += lastFrame;
+            const double wall = us(g_last, s1);
+            if (wall > 1e6) {
+                if (FILE *f = std::fopen("es_profile.log", "a")) {
+                    const double n = g_steps > 0 ? (double)g_steps : 1.0;
+                    std::fprintf(f,
+                        "frames=%lld steps=%lld steps/frame=%.1f physics_ms/frame=%.2f physics_busy=%.0f%% | "
+                        "us/step: solver=%.2f updates=%.2f cyl+fluid=%.2f synth=%.2f other=%.2f total=%.2f\n",
+                        g_frames, g_steps, (double)g_steps / (g_frames ? g_frames : 1),
+                        g_frameUs / 1000.0 / (g_frames ? g_frames : 1), 100.0 * g_frameUs / wall,
+                        g_acc[0] / n, g_acc[1] / n, g_acc[2] / n, g_acc[3] / n, g_acc[4] / n,
+                        (g_acc[0] + g_acc[1] + g_acc[2] + g_acc[3] + g_acc[4]) / n);
+                    std::fclose(f);
+                }
+                for (double &a : g_acc) a = 0;
+                g_steps = g_frames = g_frameUs = 0;
+                g_last = s1;
+            }
+        }
+
         return false;
     }
 
     const double timestep = getTimestep();
+    const auto t0 = Clock::now();
     m_system->process(timestep, 1);
+    const auto t1 = Clock::now();
 
     m_engine->update(timestep);
     m_vehicle->update(timestep);
     m_transmission->update(timestep);
+    const auto t2 = Clock::now();
 
     updateFilteredEngineSpeed(timestep);
 
@@ -144,9 +184,18 @@ bool Simulator::simulateStep() {
         m_lastDynoTorqueSample = index;
     }
 
+    const auto t3 = Clock::now();
     simulateStep_();
+    const auto t4 = Clock::now();
 
     writeToSynthesizer();
+    const auto t5 = Clock::now();
+
+    if (g_prof) {
+        g_acc[0] += us(t0, t1); g_acc[1] += us(t1, t2); g_acc[4] += us(t2, t3);
+        g_acc[2] += us(t3, t4); g_acc[3] += us(t4, t5);
+        ++g_steps;
+    }
 
     ++m_currentIteration;
     return true;

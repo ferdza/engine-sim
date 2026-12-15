@@ -1,4 +1,7 @@
 #include "../include/piston_engine_simulator.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 #include "../include/constants.h"
 #include "../include/units.h"
@@ -280,7 +283,17 @@ void PistonEngineSimulator::placeCylinder(int i) {
     piston->m_body.theta = bank->getAngle() + constants::pi;
 }
 
+// Opt-in sub-block timing (ES_PROFILE=1), appended to es_profile.log next to the Simulator line.
+namespace {
+    const bool g_prof2 = std::getenv("ES_PROFILE") != nullptr;
+    double g_p[4] = {}; long long g_pn = 0; auto g_plast = std::chrono::steady_clock::now();
+    inline double usd(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
+        return std::chrono::duration<double, std::micro>(b - a).count();
+    }
+}
+
 void PistonEngineSimulator::simulateStep_() {
+    const auto q0 = std::chrono::steady_clock::now();
     const double timestep = getTimestep();
     IgnitionModule *im = m_engine->getIgnitionModule();
     im->update(timestep);
@@ -294,6 +307,7 @@ void PistonEngineSimulator::simulateStep_() {
         m_engine->getChamber(i)->update(timestep);
     }
 
+    const auto q1 = std::chrono::steady_clock::now();
     for (int i = 0; i < cylinderCount; ++i) {
         m_engine->getChamber(i)->resetLastTimestepExhaustFlow();
         m_engine->getChamber(i)->resetLastTimestepIntakeFlow();
@@ -302,7 +316,9 @@ void PistonEngineSimulator::simulateStep_() {
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     const int intakeCount = m_engine->getIntakeCount();
     const double fluidTimestep = timestep / m_fluidSimulationSteps;
+    double tManifold = 0, tChamberFlow = 0;
     for (int i = 0; i < m_fluidSimulationSteps; ++i) {
+        const auto a0 = std::chrono::steady_clock::now();
         for (int j = 0; j < exhaustSystemCount; ++j) {
             m_engine->getExhaustSystem(j)->process(fluidTimestep);
         }
@@ -311,13 +327,31 @@ void PistonEngineSimulator::simulateStep_() {
             m_engine->getIntake(j)->process(fluidTimestep);
             m_engine->getIntake(j)->m_flowRate += m_engine->getIntake(j)->m_flow;
         }
+        const auto a1 = std::chrono::steady_clock::now();
 
         for (int j = 0; j < cylinderCount; ++j) {
             m_engine->getChamber(j)->flow(fluidTimestep);
         }
+        const auto a2 = std::chrono::steady_clock::now();
+        tManifold += usd(a0, a1); tChamberFlow += usd(a1, a2);
     }
 
     im->resetIgnitionEvents();
+
+    if (g_prof2) {
+        const auto q2 = std::chrono::steady_clock::now();
+        g_p[0] += usd(q0, q1); g_p[1] += tManifold; g_p[2] += tChamberFlow; g_p[3] += usd(q1, q2);
+        if (++g_pn >= 20000) {
+            if (FILE *f = std::fopen("es_profile.log", "a")) {
+                std::fprintf(f, "  [cyl=%d fluidSteps=%d] us/step: ignite+chamber.update=%.2f manifolds(exh+intake)=%.2f chamber.flow=%.2f (rest=%.2f)\n",
+                    cylinderCount, m_fluidSimulationSteps, g_p[0] / g_pn, g_p[1] / g_pn, g_p[2] / g_pn,
+                    (g_p[3] - g_p[1] - g_p[2]) / g_pn);
+                std::fclose(f);
+            }
+            for (double &v : g_p) v = 0;
+            g_pn = 0;
+        }
+    }
 }
 
 double PistonEngineSimulator::getTotalExhaustFlow() const {

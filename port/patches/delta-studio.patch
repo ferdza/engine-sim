@@ -1,0 +1,282 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 15ffad10..0715421b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@ set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER "cmake")
+ 
+ project(delta-studio)
+ 
+-set(CMAKE_CXX_STANDARD 11)
++set(CMAKE_CXX_STANDARD 14)
+ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/")
+ 
+ if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+@@ -316,28 +316,8 @@ target_link_libraries(delta-core PUBLIC
+     ${SDL2_LIBRARY}
+     ${SDL2_IMAGE_LIBRARIES}
+ 
+-    # D3DX
+-    d3d9
+-    d3d10
+-    d3d11
+-    ${D3DX_LIBS}/d3dx9.lib
+-    ${D3DX_LIBS}/d3dx9d.lib
+-    ${D3DX_LIBS}/d3dx10d.lib
+-    ${D3DX_LIBS}/d3dx10.lib
+-    ${D3DX_LIBS}/d3dx11.lib
+-    ${D3DX_LIBS}/d3dx11d.lib
+-    ${D3DX_LIBS}/d3dxof.lib
+-
+-    # DXGI
+-    ${DXGI_LIBS}/DxErr.lib
+-    ${DXGI_LIBS}/dxgi.lib
+-    ${DXGI_LIBS}/dxguid.lib
+-
+-    # DirectSound
+-    ${DIRECT_SOUND_LIBS}/dsound.lib
+-
+-    # Vulkan
+-    ${VULKAN_LIBS}/vulkan-1.lib
++    # DirectX / audio / vulkan: MinGW ships import libs; MSVC uses the bundled .lib
++    $<IF:$<BOOL:${MINGW}>,d3d9;d3d10;d3d11;d3dx9_43;d3dx10_43;d3dx11_43;dxgi;dxguid;dsound;dxerr9,d3d9;d3d10;d3d11;${D3DX_LIBS}/d3dx9.lib;${D3DX_LIBS}/d3dx9d.lib;${D3DX_LIBS}/d3dx10d.lib;${D3DX_LIBS}/d3dx10.lib;${D3DX_LIBS}/d3dx11.lib;${D3DX_LIBS}/d3dx11d.lib;${D3DX_LIBS}/d3dxof.lib;${DXGI_LIBS}/DxErr.lib;${DXGI_LIBS}/dxgi.lib;${DXGI_LIBS}/dxguid.lib;${DIRECT_SOUND_LIBS}/dsound.lib;${VULKAN_LIBS}/vulkan-1.lib>
+ 
+     # Boost
+     Boost::filesystem
+diff --git a/engines/basic/shaders/hlsl/delta_engine_shader.fx b/engines/basic/shaders/hlsl/delta_engine_shader.fx
+index 2ed99785..f2967152 100644
+--- a/engines/basic/shaders/hlsl/delta_engine_shader.fx
++++ b/engines/basic/shaders/hlsl/delta_engine_shader.fx
+@@ -220,7 +220,7 @@ float srgbToLinear(float u) {
+     }
+ }
+ 
+-float3 linearToSrgb(float3 v) {
++float3 linearToSrgb3(float3 v) {
+ 	return float3(
+ 		linearToSrgb(v.r),
+ 		linearToSrgb(v.g),
+@@ -228,7 +228,7 @@ float3 linearToSrgb(float3 v) {
+ 	);
+ }
+ 
+-float3 srgbToLinear(float3 v) {
++float3 srgbToLinear3(float3 v) {
+ 	return float3(
+ 		srgbToLinear(v.r),
+ 		srgbToLinear(v.g),
+@@ -248,7 +248,7 @@ float4 PS(VS_OUTPUT input) : SV_Target {
+ 
+ 	if (ColorReplace == 0) {
+ 		float4 diffuse = txDiffuse.Sample(samLinear, input.TexCoord).rgba;
+-		baseColor = float4(srgbToLinear(diffuse.rgb), diffuse.a) * BaseColor;
++		baseColor = float4(srgbToLinear3(diffuse.rgb), diffuse.a) * BaseColor;
+ 	}
+ 	else {
+ 		baseColor = BaseColor;
+@@ -320,7 +320,7 @@ float4 PS(VS_OUTPUT input) : SV_Target {
+ 	const float fogAttenuation = (clamp(distanceToCamera, FogNear, FogFar) - FogNear) / (FogFar - FogNear);
+ 
+ 	return float4(
+-		linearToSrgb(
++		linearToSrgb3(
+ 			lerp(
+ 				totalLighting.rgb,
+ 				FogColor.rgb,
+diff --git a/include/yds_allocator.h b/include/yds_allocator.h
+index b018bfce..5fffa831 100644
+--- a/include/yds_allocator.h
++++ b/include/yds_allocator.h
+@@ -7,12 +7,7 @@ class ysAllocator {
+ public:
+     template <int Alignment>
+     static void *BlockAllocate(int size) {
+-        return ::_aligned_malloc(size, Alignment);
+-    }
+-
+-    template <>
+-    static void *BlockAllocate<1>(int size) {
+-        return ::malloc(size);
++        return (Alignment == 1) ? ::malloc(size) : ::_aligned_malloc(size, Alignment);
+     }
+ 
+     static void BlockFree(void *block, int alignment) {
+diff --git a/include/yds_d3d11_device.h b/include/yds_d3d11_device.h
+index 40349603..fa87fd73 100644
+--- a/include/yds_d3d11_device.h
++++ b/include/yds_d3d11_device.h
+@@ -11,7 +11,7 @@ struct ID3D11Device;
+ struct ID3D11RasterizerState;
+ struct ID3D11DepthStencilView;
+ struct ID3D11ShaderResourceView;
+-enum DXGI_FORMAT;
++#include <dxgiformat.h>
+ 
+ class ysD3D11Device : public ysDevice {
+     friend ysDevice;
+diff --git a/include/yds_math.h b/include/yds_math.h
+index 5664d9b5..87a5f452 100644
+--- a/include/yds_math.h
++++ b/include/yds_math.h
+@@ -201,23 +201,23 @@ namespace ysMath {
+     ysVector3 GetVector3(const ysVector &v);
+     ysVector2 GetVector2(const ysVector &v);
+     __forceinline float GetScalar(const ysVector &v) {
+-        return v.m128_f32[0];
++        return v[0];
+     }
+ 
+     __forceinline float GetX(const ysVector &v) {
+-        return v.m128_f32[0];
++        return v[0];
+     }
+ 
+     __forceinline float GetY(const ysVector &v) {
+-        return v.m128_f32[1];
++        return v[1];
+     }
+ 
+     __forceinline float GetZ(const ysVector &v) {
+-        return v.m128_f32[2];
++        return v[2];
+     }
+ 
+     __forceinline float GetW(const ysVector &v) {
+-        return v.m128_f32[3];
++        return v[3];
+     }
+ 
+     float GetQuatX(const ysQuaternion &v);
+diff --git a/include/yds_window_event_handler.h b/include/yds_window_event_handler.h
+index 414318a1..0c7713d6 100644
+--- a/include/yds_window_event_handler.h
++++ b/include/yds_window_event_handler.h
+@@ -2,6 +2,7 @@
+ #define YDS_WINDOW_EVENT_HANDLER_H
+ 
+ #include "yds_base.h"
++class ysWindow;
+ 
+ // Window Event Handler
+ class ysWindowEventHandler : public ysObject {
+diff --git a/src/yds_ds8_audio_source.cpp b/src/yds_ds8_audio_source.cpp
+index a0e97b06..24711621 100644
+--- a/src/yds_ds8_audio_source.cpp
++++ b/src/yds_ds8_audio_source.cpp
+@@ -140,7 +140,7 @@ ysError ysDS8AudioSource::SetVolume(float volume) {
+     float ratio = m_volume * m_panVolume;
+     float db = 20 * log10f(ratio);
+ 
+-    HRESULT result = m_buffer->SetVolume(DSBVOLUME_MAX + max((LONG)(db * 100), DSBVOLUME_MIN));
++    HRESULT result = m_buffer->SetVolume(DSBVOLUME_MAX + std::max<LONG>((LONG)(db * 100), DSBVOLUME_MIN));
+ 
+     if (FAILED(result)) {
+         return YDS_ERROR_RETURN(ysError::InvalidOperation);
+@@ -160,7 +160,7 @@ ysError ysDS8AudioSource::SetPan(float pan) {
+     float ratio = tanf(angle);
+     float db = 20.0f * log10f(ratio);
+ 
+-    result = m_buffer->SetPan(min(max((LONG)(db * 1000), -10000), 10000));
++    result = m_buffer->SetPan(std::min<LONG>(std::max<LONG>((LONG)(db * 1000), -10000), 10000));
+ 
+     //result = m_buffer->SetPan((1 - weight) * DSBPAN_LEFT);
+ 
+diff --git a/src/yds_file.cpp b/src/yds_file.cpp
+index 3063f8e0..5bdd8b6e 100644
+--- a/src/yds_file.cpp
++++ b/src/yds_file.cpp
+@@ -25,7 +25,7 @@ ysError ysFile::OpenFile(const char *fname, unsigned int filemode) {
+ 
+     if (filemode & FILE_BINARY) openMode |= std::ios::binary;
+ 
+-    m_file.open(fname, openMode);
++    m_file.open(fname, (std::ios::openmode)openMode);
+     if (!m_file.is_open()) {
+         return YDS_ERROR_RETURN(ysError::CouldNotOpenFile);
+     }
+diff --git a/src/yds_logger.cpp b/src/yds_logger.cpp
+index 27e5e21e..4dd5a176 100644
+--- a/src/yds_logger.cpp
++++ b/src/yds_logger.cpp
+@@ -58,8 +58,7 @@ void ysLogger::End() {
+     }
+ }
+ 
+-ysLoggerMessageLevel::ysLoggerMessageLevel() {
+-    ysLoggerMessageLevel::ysLoggerMessageLevel("", -1);
++ysLoggerMessageLevel::ysLoggerMessageLevel() : ysLoggerMessageLevel("", -1) {
+     m_valid = false;
+ }
+ 
+diff --git a/src/yds_math.cpp b/src/yds_math.cpp
+index d5f54c56..dbca0239 100644
+--- a/src/yds_math.cpp
++++ b/src/yds_math.cpp
+@@ -71,45 +71,45 @@ ysQuaternion ysMath::LoadQuaternion(float angle, const ysVector &axis) {
+ 
+ ysVector4 ysMath::GetVector4(const ysVector &v) {
+     ysVector4 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
+-    r.z = v.m128_f32[2];
+-    r.w = v.m128_f32[3];
++    r.x = v[0];
++    r.y = v[1];
++    r.z = v[2];
++    r.w = v[3];
+ 
+     return r;
+ }
+ 
+ ysVector3 ysMath::GetVector3(const ysVector &v) {
+     ysVector3 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
+-    r.z = v.m128_f32[2];
++    r.x = v[0];
++    r.y = v[1];
++    r.z = v[2];
+ 
+     return r;
+ }
+ 
+ ysVector2 ysMath::GetVector2(const ysVector &v) {
+     ysVector2 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
++    r.x = v[0];
++    r.y = v[1];
+ 
+     return r;
+ }
+ 
+ float ysMath::GetQuatX(const ysQuaternion &v) {
+-    return v.m128_f32[1];
++    return v[1];
+ }
+ 
+ float ysMath::GetQuatY(const ysQuaternion &v) {
+-    return v.m128_f32[2];
++    return v[2];
+ }
+ 
+ float ysMath::GetQuatZ(const ysQuaternion &v) {
+-    return v.m128_f32[3];
++    return v[3];
+ }
+ 
+ float ysMath::GetQuatW(const ysQuaternion &v) {
+-    return v.m128_f32[0];
++    return v[0];
+ }
+ 
+ ysVector ysMath::Dot3(const ysVector &v1, const ysVector &v2) {
+diff --git a/src/yds_shader_program.cpp b/src/yds_shader_program.cpp
+index 89c24306..4dbd8814 100644
+--- a/src/yds_shader_program.cpp
++++ b/src/yds_shader_program.cpp
+@@ -1,4 +1,5 @@
+ #include "../include/yds_shader_program.h"
++#include <cstring>
+ 
+ ysShaderProgram::ysShaderProgram() : ysContextObject("SHADER_PROGRAM", DeviceAPI::Unknown) {
+     memset(m_shaderSlots, 0, sizeof(ysShader *) * (int)ysShader::ShaderType::NumShaderTypes);

@@ -1,0 +1,28 @@
+diff --git a/include/standard_allocator.h b/include/standard_allocator.h
+index e0bbaf5a..34a3b5d0 100644
+--- a/include/standard_allocator.h
++++ b/include/standard_allocator.h
+@@ -39,8 +39,8 @@ namespace piranha {
+                 }
+             }
+             else {
+-#ifdef _MSC_VER
+-                void *buffer = _aligned_malloc(alignment, sizeof(t_alloc) * n);
++#if defined(_MSC_VER) || defined(__MINGW32__)
++                void *buffer = _aligned_malloc(sizeof(t_alloc) * n, alignment);
+ #else
+                 void *buffer = std::aligned_alloc(alignment, sizeof(t_alloc) * n);
+ #endif
+diff --git a/src/path.cpp b/src/path.cpp
+index 6e711184..68867fed 100644
+--- a/src/path.cpp
++++ b/src/path.cpp
+@@ -73,7 +73,7 @@ std::string piranha::Path::getStem() const {
+ }
+ 
+ bool piranha::Path::isAbsolute() const {
+-    return m_path->is_complete();
++    return m_path->is_absolute();
+ }
+ 
+ bool piranha::Path::exists() const {
