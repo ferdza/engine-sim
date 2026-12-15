@@ -117,7 +117,8 @@ void CombustionChamber::initialize(const Parameters &params) {
         0.0);
 
     if (primary1d) {
-        const int cells = std::max(4, (int)std::ceil(exhaustTubeLength / 0.06));
+        const double dx = std::getenv("ES_CELL") ? std::atof(std::getenv("ES_CELL")) : 0.10;   // cell size (m)
+        const int cells = std::max(4, (int)std::ceil(exhaustTubeLength / dx));
         m_primary = new Pipe1D(cells, exhaustTubeLength, 1.4, constants::R / units::AirMolecularMass);
         m_primary->setArea([exhaustRunnerCrossSection](double) { return exhaustRunnerCrossSection; });
         m_primary->setFriction(std::getenv("ES_PRIMARY_F") ? std::atof(std::getenv("ES_PRIMARY_F")) : 0.02);
@@ -316,7 +317,8 @@ void CombustionChamber::flow(double dt) {
         m_primary->setLeft(Pipe1D::End::Inflow, std::max(port->pressure(), 1.0), std::max(port->temperature(), 200.0));
         m_primary->setRight(Pipe1D::End::Inflow, std::max(collector->pressure(), 1.0), std::max(collector->temperature(), 200.0));
         m_primaryAcc += dt;
-        if (m_primaryAcc >= std::min(m_primary->stableDt(0.8), 4 * dt)) {   // coupling lag of at most 4 substeps
+        static const int maxBlock = std::getenv("ES_BLOCK") ? std::atoi(std::getenv("ES_BLOCK")) : 1;
+        if (m_primaryAcc >= std::min(m_primary->stableDt(0.8), maxBlock * dt)) {   // coupling lag of at most maxBlock substeps
             double remaining = m_primaryAcc;
             for (int guard = 0; remaining > 0 && guard < 64; ++guard) {   // never exceed the stable step
                 const double h = std::min(remaining, m_primary->stableDt(0.8));

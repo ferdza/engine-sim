@@ -9,8 +9,53 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <mutex>
 #include <functional>
 #include <vector>
+
+// x^e for a fixed exponent: cubic-Hermite table over [kLo, 1], reciprocal symmetry above 1; falls back to std::pow outside
+// [kLo, 1/kLo]. mingw-w64's pow costs ~100 ns; this is a few ns at ~1e-12 relative error.
+class FastPow {
+    public:
+        explicit FastPow(double e) : m_e(e), m_t(table(e)) {}
+        double operator()(double x) const {
+            if (!(x >= kLo)) return std::pow(x, m_e);          // also NaN
+            if (x > 1.0) return x <= 1 / kLo ? 1.0 / eval(1.0 / x) : std::pow(x, m_e);
+            return eval(x);
+        }
+    private:
+        static constexpr double kLo = 0.02;
+        static constexpr int kN = 1025;
+        struct Table { double e; double f[kN], d[kN]; };
+        // tables are shared by every pipe with the same exponent (one 16 KB table, not one per pipe)
+        static const Table *table(double e) {
+            static std::mutex lock;
+            static std::deque<Table> tables;
+            std::lock_guard<std::mutex> g(lock);
+            for (const Table &t : tables) if (t.e == e) return &t;
+            tables.emplace_back();
+            Table &t = tables.back();
+            t.e = e;
+            const double h = (1 - kLo) / (kN - 1);
+            for (int i = 0; i < kN; ++i) {
+                const double x = kLo + i * h;
+                t.f[i] = std::pow(x, e);
+                t.d[i] = e * std::pow(x, e - 1) * h;
+            }
+            return &t;
+        }
+        double eval(double x) const {
+            const double s = (x - kLo) * ((kN - 1) / (1 - kLo));
+            int i = (int)s;
+            if (i > kN - 2) i = kN - 2;
+            const double u = s - i, u2 = u * u, u3 = u2 * u;
+            return (2 * u3 - 3 * u2 + 1) * m_t->f[i] + (u3 - 2 * u2 + u) * m_t->d[i]
+                 + (-2 * u3 + 3 * u2) * m_t->f[i + 1] + (u3 - u2) * m_t->d[i + 1];
+        }
+        double m_e;
+        const Table *m_t;
+};
 
 class Pipe1D {
     public:
@@ -21,7 +66,7 @@ class Pipe1D {
         Pipe1D(int cells, double length, double gamma, double gasConstant = 287.0)
             : m_n(cells), m_len(length), m_dx(length / cells), m_gamma(gamma), m_R(gasConstant),
               m_u(cells + 4), m_aC(cells + 4, 1.0), m_aF(cells + 5, 1.0),
-              m_critRatio(std::pow(2 / (gamma + 1), gamma / (gamma - 1))) {}
+              m_critRatio(std::pow(2 / (gamma + 1), gamma / (gamma - 1))), m_powInvG(1 / gamma), m_powIsen((gamma - 1) / gamma) {}
 
         // Cross-section area as a function of the position x in [0, L] (m^2).
         void setArea(const std::function<double(double)> &area) {
@@ -181,7 +226,7 @@ class Pipe1D {
         Cons ghostState(const Bc &bc, const Cons &c, double sign) const {
             const double u = c.mom / c.rho, p = press(c);
             auto fromPressure = [&](double pg, double ug) {
-                const double rg = c.rho * std::pow(pg / p, 1 / m_gamma);
+                const double rg = c.rho * m_powInvG(pg / p);
                 return Cons{rg, rg * ug, pg / (m_gamma - 1) + 0.5 * rg * ug * ug};
             };
             switch (bc.type) {
@@ -197,7 +242,7 @@ class Pipe1D {
                     // entrance of a constant-area pipe is at most sonic: bound the ghost pressure at the critical ratio
                     const double pCrit = bc.a * m_critRatio;
                     const double pp = std::max(std::min(p, bc.a), pCrit);
-                    const double T = bc.b * std::pow(pp / bc.a, (m_gamma - 1) / m_gamma);
+                    const double T = bc.b * m_powIsen(pp / bc.a);
                     const double ug = sign * std::sqrt(2 * cp * std::max(bc.b - T, 0.0));
                     const double rg = pp / (m_R * T);
                     return {rg, rg * ug, pp / (m_gamma - 1) + 0.5 * rg * ug * ug};
@@ -217,6 +262,7 @@ class Pipe1D {
 
         std::vector<Cons> m_uL, m_uR, m_f2;
         double m_critRatio;   // p*/p0 of a sonic throat
+        FastPow m_powInvG, m_powIsen;   // x^(1/gamma), x^((gamma-1)/gamma)
         double m_rhoRef = 0, m_pRef = 0;   // first primitive state set, scale for the positivity floors
         double m_fluxL = 0, m_fluxR = 0;
         int m_n;

@@ -58,11 +58,12 @@ void ExhaustSystem::initialize(const Parameters &params) {
     if (const char *env = std::getenv("ES_TAILPIPE")) {
         const double L = std::atof(env);
         if (L > 0.05 && params.collectorCrossSectionArea > 0) {
-            const int cells = std::max(6, (int)std::ceil(L / 0.08));
+            const double dx = std::getenv("ES_CELL") ? std::atof(std::getenv("ES_CELL")) : 0.10;   // cell size (m)
+            const int cells = std::max(6, (int)std::ceil(L / dx));
             m_tail = new Pipe1D(cells, L, 1.4, constants::R / units::AirMolecularMass);
             const double area = params.collectorCrossSectionArea;
             m_tail->setArea([area](double) { return area; });
-            m_tail->setFriction(0.02);
+            m_tail->setFriction(std::getenv("ES_TAIL_F") ? std::atof(std::getenv("ES_TAIL_F")) : 0.02);
             m_tail->setRight(Pipe1D::End::BackPressure, units::pressure(1.0, units::atm));
             for (int i = 0; i < cells; ++i) {
                 const double T = units::celcius(25.0), p = units::pressure(1.0, units::atm);
