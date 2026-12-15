@@ -11,9 +11,40 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
+
+// Minimal 16-bit PCM mono WAV reader/writer (the impulse responses and the output are that format).
+static std::vector<int16_t> readWav(const std::string &path) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    for (size_t i = 12; i + 8 <= b.size();) {   // walk the RIFF chunks to "data"
+        uint32_t len;
+        std::memcpy(&len, &b[i + 4], 4);
+        if (std::memcmp(&b[i], "data", 4) == 0) {
+            const size_t n = std::min<size_t>(len, b.size() - i - 8) / 2;
+            std::vector<int16_t> out(n);
+            std::memcpy(out.data(), &b[i + 8], n * 2);
+            return out;
+        }
+        i += 8 + len + (len & 1);
+    }
+    return {};
+}
+
+static void writeWav(const std::string &path, const std::vector<int16_t> &s) {
+    std::ofstream f(path, std::ios::binary);
+    const uint32_t data = (uint32_t)(s.size() * 2), riff = 36 + data, fmt = 16, rate = 44100, byteRate = rate * 2;
+    const uint16_t pcm = 1, ch = 1, align = 2, bits = 16;
+    f.write("RIFF", 4); f.write((const char *)&riff, 4); f.write("WAVEfmt ", 8); f.write((const char *)&fmt, 4);
+    f.write((const char *)&pcm, 2); f.write((const char *)&ch, 2); f.write((const char *)&rate, 4);
+    f.write((const char *)&byteRate, 4); f.write((const char *)&align, 2); f.write((const char *)&bits, 2);
+    f.write("data", 4); f.write((const char *)&data, 4); f.write((const char *)s.data(), data);
+}
 
 int main(int argc, char **argv) {
     const std::string script = argc > 1 ? argv[1] : "../assets/main.mr";
@@ -69,6 +100,45 @@ int main(int argc, char **argv) {
     else {
         const double redline = engine->getRedline() / units::rpm(1);
         for (double r = 1000; r <= redline; r += 500) rpms.push_back(r);
+    }
+
+    if (std::getenv("ES_WAV") != nullptr) {   // offline sound: idle, rev up to the limiter, lift off; writes ES_WAV
+        for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
+            ImpulseResponse *r = engine->getExhaustSystem(i)->getImpulseResponse();
+            std::string path = r->getFilename();   // already relative to the build dir, with Windows separators
+            std::replace(path.begin(), path.end(), '\\', '/');
+            const std::vector<int16_t> ir = readWav(path);
+            if (ir.empty()) { std::fprintf(stderr, "cannot read impulse response %s\n", r->getFilename().c_str()); return 1; }
+            sim->synthesizer().initializeImpulseResponse(ir.data(), (unsigned int)ir.size(), r->getVolume(), i);
+        }
+        sim->startAudioRenderingThread();
+        std::vector<int16_t> pcm, buf(44100);
+        std::ofstream rpmLog(std::string(std::getenv("ES_WAV")) + ".rpm.csv");
+        rpmLog << "t,rpm\n";
+        const double phases[][2] = { {0.0, 3.0}, {1.0, 5.0}, {0.0, 3.0} };   // speed control, seconds
+        double t = 0;
+        for (int ph = -1; ph < 3; ++ph) {
+            const double s = ph < 0 ? speedControl : phases[ph][0];
+            const double dur = ph < 0 ? 1.5 : phases[ph][1];
+            engine->setSpeedControl(s);
+            for (double done = 0; done < dur; done += 0.01) {
+                sim->m_starterMotor.m_enabled = ph < 0;
+                sim->startFixedSteps((int)(0.01 * sim->getSimulationFrequency()));
+                while (sim->simulateStep()) {}
+                sim->endFrame();
+                sim->synthesizer().waitProcessed();
+                const int n = sim->readAudioOutput(441, buf.data());
+                pcm.insert(pcm.end(), buf.begin(), buf.begin() + 441);
+                rpmLog << t << "," << engine->getRpm() << "\n";
+                (void)n;
+                t += 0.01;
+                if (((int)std::round(t * 100)) % 50 == 0) std::printf("t=%.1fs rpm=%.0f\n", t, engine->getRpm());
+            }
+        }
+        sim->endAudioRenderingThread();
+        writeWav(std::getenv("ES_WAV"), pcm);
+        std::printf("wrote %zu samples\n", pcm.size());
+        return 0;
     }
 
     if (!rpms.empty() && rpms[0] == 0) {   // free run: starter 2 s, then idle on the governor; prints rpm every 0.5 s

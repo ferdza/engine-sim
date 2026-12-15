@@ -115,6 +115,7 @@ void Simulator::startFixedSteps(int steps) {
 
     m_simulationStart = std::chrono::steady_clock::now();
     m_currentIteration = 0;
+    m_synthesizer.setInputSampleRate(m_simulationFrequency * m_simulationSpeed);
     m_steps = steps;
 
     if (m_steps > 0) {
