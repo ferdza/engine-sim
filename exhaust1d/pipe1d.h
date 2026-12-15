@@ -4,7 +4,7 @@
 // Quasi-1D compressible Euler solver for a pipe of varying area (SI units, ideal gas):
 // MUSCL-Hancock, HLLC flux, minmod limiter, second order; area-ratio source term that keeps a
 // resting gas at rest; Darcy wall friction (adiabatic, semi-implicit) and Newton wall cooling.
-// shortcut: constant gamma, circular section, subsonic ends only (no choked outflow),
+// shortcut: constant gamma, circular section, ends are quasi-steady (no reverse-flow entropy mixing),
 // area changes must be gentle -- add variable gamma, junctions and choked outlets before engine use.
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 class Pipe1D {
     public:
         struct Cons { double rho, mom, E; };
-        enum class End { Wall, OpenAmbient, Inflow, BackPressure };
+        enum class End { Wall, OpenAmbient, Inflow, BackPressure, External };   // External: set by a Junction1D
         struct Bc { End type = End::Wall; double a = 101325.0, b = 300.0; };   // a: p (or p0), b: T0
 
         Pipe1D(int cells, double length, double gamma, double gasConstant = 287.0)
@@ -46,6 +46,17 @@ class Pipe1D {
         double mach(int i) const { return vel(i) / std::sqrt(m_gamma * pressure(i) / rho(i)); }
         double area(int i) const { return m_aC[i + 2]; }
         double dx() const { return m_dx; }
+        double gamma() const { return m_gamma; }
+
+        // State of the interior cell next to an end, for junction coupling.
+        struct EndData { double rho, u, p, area; };
+        EndData endData(bool right) const {
+            const int i = right ? m_n - 1 : 0;
+            return {rho(i), vel(i), pressure(i), m_aC[i + 2]};
+        }
+        void setExternal(bool right, double rho, double u, double p) {
+            (right ? m_extR : m_extL) = {rho, rho * u, p / (m_gamma - 1) + 0.5 * rho * u * u};
+        }
         double mass() const {
             double m = 0;
             for (int i = 0; i < m_n; ++i) m += m_u[i + 2].rho * m_aC[i + 2] * m_dx;
@@ -154,7 +165,10 @@ class Pipe1D {
                 case End::Wall: return {c.rho, -c.mom, c.E};
                 case End::OpenAmbient:
                     return fromPressure(std::max(2 * bc.a - p, 1e-3 * bc.a), u);   // antisymmetric p
-                case End::BackPressure: return fromPressure(bc.a, u);
+                case End::BackPressure:   // supersonic exit: nothing travels back, so extrapolate
+                    if (sign < 0 && u >= std::sqrt(m_gamma * p / c.rho)) return c;
+                    return fromPressure(bc.a, u);
+                case End::External: return c;   // handled in applyEnds
                 case End::Inflow: {   // isentropic from stagnation (p0 = a, T0 = b) at the interior pressure
                     const double cp = m_gamma * m_R / (m_gamma - 1);
                     const double pp = std::min(p, bc.a);
@@ -167,16 +181,20 @@ class Pipe1D {
             return c;
         }
         void applyEnds() {
-            m_u[1] = ghostState(m_left, m_u[2], +1);
-            m_u[0] = ghostState(m_left, m_u[3], +1);
-            m_u[m_n + 2] = ghostState(m_right, m_u[m_n + 1], -1);
-            m_u[m_n + 3] = ghostState(m_right, m_u[m_n], -1);
+            if (m_left.type == End::External) m_u[0] = m_u[1] = m_extL;
+            else { m_u[1] = ghostState(m_left, m_u[2], +1); m_u[0] = ghostState(m_left, m_u[3], +1); }
+            if (m_right.type == End::External) m_u[m_n + 2] = m_u[m_n + 3] = m_extR;
+            else {
+                m_u[m_n + 2] = ghostState(m_right, m_u[m_n + 1], -1);
+                m_u[m_n + 3] = ghostState(m_right, m_u[m_n], -1);
+            }
         }
 
         int m_n;
         double m_len, m_dx, m_gamma, m_R;
         double m_f = 0, m_h = 0, m_tw = 300;
         Bc m_left, m_right;
+        Cons m_extL{1, 0, 1}, m_extR{1, 0, 1};
         std::vector<Cons> m_u;
         std::vector<double> m_aC, m_aF;   // cell-centre areas, face areas (face j sits left of cell j)
 };

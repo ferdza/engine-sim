@@ -116,6 +116,29 @@ static void nozzle() {
     check(fluxSpread < 0.01, "nozzle mass flow constant (max spread)", fluxSpread, 0.0);
 }
 
+// Converging nozzle discharging below the critical pressure ratio: exit Mach 1, mass flow = A* p0 sqrt(g/(R T0)) (2/(g+1))^((g+1)/(2(g-1))).
+static void chokedExit() {
+    const double g = 1.4, R = 287, L = 1.0, p0 = 3e5, T0 = 300, pb = 0.3 * p0;   // 0.3 < 0.528
+    const double aExit = 0.5;
+    const int N = 200;
+    Pipe1D p(N, L, g, R);
+    p.setArea([&](double x) { return 1.0 - 0.5 * x / L; });
+    p.setLeft(Pipe1D::End::Inflow, p0, T0);
+    p.setRight(Pipe1D::End::BackPressure, pb);
+    for (int i = 0; i < N; ++i) p.setPrimitive(i, pb / (R * T0), 5.0, pb);
+    runTo(p, 0.5);
+    const double want = aExit * p0 * std::sqrt(g / (R * T0)) * std::pow(2 / (g + 1), (g + 1) / (2 * (g - 1)));
+    const double got = p.rho(N - 1) * p.vel(N - 1) * p.area(N - 1);
+    // smooth subsonic zone (the sonic point itself is a sqrt singularity: convergence is slower there)
+    const int k = (int)(0.9 * N);
+    const double target = p.area(k) / aExit;
+    double lo = 0.05, hi = 1.0;
+    for (int q = 0; q < 100; ++q) { const double m = 0.5 * (lo + hi); (areaRatio(m, g) > target ? lo : hi) = m; }
+    check(std::abs(p.mach(k) / (0.5 * (lo + hi)) - 1) < 0.01, "choked nozzle: Mach at x=0.9 vs area relation", p.mach(k), 0.5 * (lo + hi));
+    check(p.mach(N - 1) > 0.93 && p.mach(N - 1) < 1.0, "choked nozzle: last cell is just below Mach 1", p.mach(N - 1), 0.97);
+    check(std::abs(got / want - 1) < 0.02, "choked nozzle: mass flow vs analytic", got, want);
+}
+
 // Closed pipe, hot gas, cold wall: T relaxes exponentially with tau = rho cv D / (4 h).
 static void wallCooling() {
     const double g = 1.4, R = 287, D = 0.05, rho0 = 1.2, T0 = 400, Tw = 300, h = 50;
@@ -154,6 +177,7 @@ int main() {
     fanno();
     nozzle();
     wallCooling();
+    chokedExit();
     restAndMass();
     std::puts(failures ? "FAILED" : "ALL OK");
     return failures;
