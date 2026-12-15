@@ -1,4 +1,5 @@
 #include "../include/gas_system.h"
+#include "../include/pow_lut.h"
 
 #include "../include/units.h"
 #include "../include/utilities.h"
@@ -216,7 +217,7 @@ double GasSystem::flowRate(
         flowRate /= std::sqrt(constants::R * T_0);
     }
     else {
-        const double s = std::pow(p_ratio, 1 / hcr);
+        const double s = InvPowLut::eval(p_ratio, hcr, chokedFlowLimit);
 
         flowRate = (2 * hcr) / (hcr - 1);
         flowRate *= s * (s - p_ratio);
