@@ -268,9 +268,12 @@ void PistonEngineSimulator::placeCylinder(int i) {
     const double e_x = s * bank->getDx() + bank->getX();
     const double e_y = s * bank->getDy() + bank->getY();
 
+    // The ratio is exactly +-1 when the rod starts aligned with the bank axis (flat engines); rounding can push it
+    // past 1 and acos() then returns NaN, which blows the whole constraint system up.
+    const double cosTheta = std::max(-1.0, std::min(1.0, (e_x - p_x) / rod->getLength()));
     const double theta = ((e_y - p_y) > 0)
-        ? std::acos((e_x - p_x) / rod->getLength())
-        : 2 * constants::pi - std::acos((e_x - p_x) / rod->getLength());
+        ? std::acos(cosTheta)
+        : 2 * constants::pi - std::acos(cosTheta);
     rod->m_body.theta = theta - constants::pi / 2;
 
     double cl_x, cl_y;

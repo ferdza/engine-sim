@@ -35,6 +35,11 @@ for (const target of [1.6, 3.5]) {
     check(D.parse(out).fields.find(x => x.key === 'rev_limit').value === 7200 + 300 + 400, 'simple: sport limiter = redline + gap + 400');
     check(D.timing(out).points[2].deg === D.timing(text).points[2].deg + 3, 'simple: sport timing +3 deg');
 }
+// runner cross sections are a product of two literals: the area must scale like the displacement^(2/3)
+const area = d => d.fields.filter(x => x.key === 'intake_runner_cross_section_area').reduce((a, x) => a * D.si(x), 1);
+const dBig = D.parse(D.simple(doc, { displacementL: 3.5 }));
+const areaRatio = area(dBig) / area(doc);
+check(Math.abs(areaRatio - Math.pow(3.5 / d0, 2 / 3)) < 1e-6, 'simple: runner cross-section area scales like s^2', areaRatio.toFixed(4));
 const eq = D.parse(D.simple(doc, { headerMode: 'equal' }));
 const lens = eq.fields.filter(x => x.key === 'primary_length').map(x => D.si(x));
 check(Math.max(...lens) - Math.min(...lens) < 1e-4, 'simple: equal headers equalise the primary lengths', lens.map(v => v.toFixed(3)).join(' '));

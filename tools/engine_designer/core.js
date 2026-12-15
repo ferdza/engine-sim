@@ -108,7 +108,7 @@
         all(doc, 'flow_attenuation').forEach(f => set(f, f.value * s * s));   // port flow ~ valve area
         all(doc, 'lift_scale').forEach(f => set(f, f.value * s));
         // runner cross sections are products of two literals on one line: scale every factor
-        doc.fields.filter(f => /cross_section_area/.test(f.text) && f.key !== 'plenum_cross_section_area' && f.unit).forEach(f => set(f, f.value * s));
+        doc.fields.filter(f => /cross_section_area/.test(f.text) && f.key !== 'plenum_cross_section_area' && f.unit).forEach(f => set(f, f.value * s * s));   // the second factor is not editable, so the first carries the whole area ratio
 
         const bias = p.camBias || 0;
         all(doc, 'duration_at_50_thou').forEach(f => set(f, f.value + 20 * bias));

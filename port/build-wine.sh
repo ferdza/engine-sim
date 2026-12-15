@@ -29,7 +29,7 @@ cmake -S "$ROOT" -B "$ROOT/build-win" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DDISCORD_ENABLED=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -Wno-dev \
   -DCMAKE_PREFIX_PATH="$DEPS/sdl2/x86_64-w64-mingw32;$DEPS/sdl2_image/x86_64-w64-mingw32;$DEPS/boost-install" \
   -DBoost_NO_SYSTEM_PATHS=ON
-cmake --build "$ROOT/build-win" --target engine-sim-app
+cmake --build "$ROOT/build-win" --target engine-sim-app engine-sim-headless
 
 # 3. runtime DLLs next to the exe (run it from build-win with: wine ./engine-sim-app.exe)
 cp "$DEPS"/sdl2/x86_64-w64-mingw32/bin/SDL2.dll "$DEPS"/sdl2_image/x86_64-w64-mingw32/bin/SDL2_image.dll "$ROOT/build-win/"

@@ -34,3 +34,11 @@ No published full torque curve found: these are peak anchors only (peak torque ~
 ## 1-D exhaust robustness across the stock engines (3000 rpm, full throttle, N*m; lumped -> ES_PRIMARY=1 ES_TAILPIPE=1.5)
 2JZ 334 -> 338, GM LS V8 711 -> 723, Ferrari F136 V8 472 -> 428, Merlin V12 1848 -> 1906, odd-fire V6 285 -> 299, LFA V10 433 -> 301.
 Not validated against real engines; the LFA drop (-30%) and the cost (V10 ~160 us/step vs 57) need work.
+
+## EJ25 tail-pipe calibration grid (tools/calibrate_ej25.py, 1-D exhaust, result in fit_ej25.txt)
+
+Best point: tail 1.5 m, friction 0.01 -> 219.6 N*m @4200, 107 kW @5600 against anchors ~227 N*m and ~126 kW.
+Torque is within 3 %, power is ~15 % short at every grid point (102-107 kW), so the shortfall is not a tail-pipe
+length/friction effect: it comes from elsewhere in the model (cams, heat loss, friction). The best friction sits at
+the lower edge of the grid, so the optimum is not bracketed. Anchors are SOHC production figures, the script is an
+approximation: do not read this as a validated calibration. The 1-D exhaust stays OFF by default.

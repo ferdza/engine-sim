@@ -1,0 +1,15 @@
+L=1.5 f=0.01  torque@4200= 219.6 N*m  power@5600= 107.0 kW  err=0.0238
+L=1.0 f=0.01  torque@4200= 213.8 N*m  power@5600= 107.4 kW  err=0.0252
+L=2.0 f=0.01  torque@4200= 217.8 N*m  power@5600= 106.2 kW  err=0.0265
+L=2.5 f=0.01  torque@4200= 215.2 N*m  power@5600= 105.8 kW  err=0.0283
+L=1.5 f=0.02  torque@4200= 217.2 N*m  power@5600= 105.0 kW  err=0.0296
+L=2.0 f=0.02  torque@4200= 215.0 N*m  power@5600= 104.5 kW  err=0.0318
+L=1.0 f=0.02  torque@4200= 210.9 N*m  power@5600= 105.2 kW  err=0.0322
+L=2.5 f=0.02  torque@4200= 212.8 N*m  power@5600= 104.0 kW  err=0.0344
+L=1.5 f=0.03  torque@4200= 213.6 N*m  power@5600= 103.1 kW  err=0.0366
+L=2.0 f=0.03  torque@4200= 211.5 N*m  power@5600= 102.8 kW  err=0.0387
+L=0.6 f=0.01  torque@4200= 198.5 N*m  power@5600= 106.9 kW  err=0.0388
+L=1.0 f=0.03  torque@4200= 208.2 N*m  power@5600= 103.4 kW  err=0.0390
+L=2.5 f=0.03  torque@4200= 209.8 N*m  power@5600= 102.2 kW  err=0.0413
+L=0.6 f=0.02  torque@4200= 197.0 N*m  power@5600= 105.1 kW  err=0.0451
+L=0.6 f=0.03  torque@4200= 195.9 N*m  power@5600= 103.3 kW  err=0.0514
