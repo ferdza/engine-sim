@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concepteur moteur et ECU – engine-sim</title>
+<style>
+:root { --bg:#14161a; --panel:#1c1f26; --line:#2b303b; --text:#e6e8ec; --mute:#98a0ae; --acc:#ff8a3d; --acc2:#3dc6ff; --ok:#5fd38d; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:14px 22px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:5; }
+header h1 { font-size:17px; margin:0; font-weight:650; letter-spacing:.2px; }
+select, input[type=number], input[type=text], textarea { background:#101217; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+input[type=number] { width:110px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+.seg button { background:transparent; color:var(--mute); border:0; padding:7px 14px; cursor:pointer; font:inherit; }
+.seg button.on { background:var(--acc); color:#1a1206; font-weight:650; }
+main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(380px, 1fr); gap:18px; padding:18px 22px; max-width:1500px; margin:auto; }
+@media (max-width: 960px) { main { grid-template-columns:1fr; } }
+section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+section h2 { margin:0 0 4px; font-size:15px; }
+.sub { color:var(--mute); margin:0 0 12px; font-size:12.5px; }
+.row { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; align-items:center; padding:5px 0; border-top:1px solid #23272f; }
+.row:first-of-type { border-top:0; }
+.row label { color:var(--text); }
+.row small { color:var(--mute); display:block; }
+.slider { grid-column:1 / -1; display:flex; gap:10px; align-items:center; }
+.slider input[type=range] { flex:1; accent-color:var(--acc); }
+.val { min-width:92px; text-align:right; font-variant-numeric:tabular-nums; color:var(--acc2); }
+h3 { font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--mute); margin:16px 0 4px; }
+.cards { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+.card { border:1px solid var(--line); border-radius:8px; padding:10px; cursor:pointer; background:#171a20; }
+.card.on { border-color:var(--acc); background:#221a12; }
+.card b { display:block; margin-bottom:2px; }
+.card span { color:var(--mute); font-size:12.5px; }
+table.t { border-collapse:collapse; width:100%; margin-top:6px; }
+table.t td, table.t th { padding:3px 6px; text-align:left; }
+table.t th { color:var(--mute); font-weight:500; font-size:12px; }
+button.b { background:#262b35; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+button.b:hover { border-color:var(--acc); }
+button.pri { background:var(--acc); color:#1a1206; border-color:var(--acc); font-weight:650; }
+textarea { width:100%; height:330px; font:12px/1.4 ui-monospace, monospace; white-space:pre; resize:vertical; }
+.stats { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.chip { background:#101217; border:1px solid var(--line); border-radius:999px; padding:3px 11px; font-size:12.5px; color:var(--mute); }
+.chip b { color:var(--text); }
+.note { font-size:12.5px; color:var(--mute); border-left:3px solid var(--acc); padding:4px 10px; margin-top:10px; }
+.how { white-space:pre-wrap; font:12px/1.5 ui-monospace, monospace; background:#101217; border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-top:8px; }
+svg { width:100%; height:130px; background:#101217; border:1px solid var(--line); border-radius:6px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Concepteur moteur et ECU</h1>
+  <label>Modèle de départ <select id="preset"></select></label>
+  <div class="seg" id="mode"><button data-m="simple" class="on">Simple</button><button data-m="medium">Moyen</button><button data-m="full">Complet</button></div>
+  <span class="chip" id="chips"></span>
+</header>
+<main>
+  <div>
+    <section id="engineSec"><h2>Moteur</h2><p class="sub" id="engineSub"></p><div id="engine"></div></section>
+    <section id="ecuSec" style="margin-top:18px"><h2>ECU (allumage et limiteur)</h2><p class="sub" id="ecuSub"></p><div id="ecu"></div></section>
+  </div>
+  <div>
+    <section>
+      <h2>Script généré</h2>
+      <div class="stats" id="stats"></div>
+      <textarea id="out" readonly spellcheck="false"></textarea>
+      <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap">
+        <button class="b pri" id="dl">Télécharger le .mr</button>
+        <button class="b" id="copy">Copier</button>
+        <button class="b" id="reset">Tout remettre à zéro</button>
+      </div>
+      <div class="how" id="how"></div>
+      <div class="note">Le nombre de cylindres, leur disposition et l'ordre d'allumage restent ceux du modèle de départ. Les valeurs sont des paramètres du simulateur, pas des mesures d'un vrai moteur.</div>
+    </section>
+  </div>
+</main>
+<script>/*CORE*/</script>
+<script>
+const TEMPLATES = /*TEMPLATES*/;
+const D = EngineDesigner;
+const $ = id => document.getElementById(id);
+let mode = 'simple', tpl = null, base = null;
+let sp = {};            // simple parameters
+let edits = {};         // field id -> value (medium/full)
+let tcurve = null;      // edited timing points or null
+
+const UNIT_LABEL = { mm:'mm', cm:'cm', inch:'po', foot:'ft', thou:'1/1000 po', g:'g', kg:'kg', lb:'lb', cc:'cm³', L:'L', cm2:'cm²', deg:'°', rpm:'tr/min', lb_ft:'lb·ft', scfm:'scfm' };
+const FR = { bore:'Alésage', stroke:'Course', rod_length:'Longueur de bielle', compression_height:'Hauteur de compression', chamber_volume:'Volume de chambre',
+  duration_at_50_thou:'Durée à 0,05 po', lift:'Levée', intake_lobe_center:'Centre came admission', exhaust_lobe_center:'Centre came échappement', lobe_separation:'Séparation des cames', advance:'Avance de came',
+  plenum_volume:'Volume du plenum', plenum_cross_section_area:'Section du plenum', runner_length:'Longueur des conduits d\'admission', intake_flow_rate:'Débit du papillon', runner_flow_rate:'Débit des conduits', intake_runner_volume:'Volume conduit admission',
+  primary_length:'Longueur de primaire', primary_tube_length:'Tube commun après primaires', length:'Longueur du collecteur', outlet_flow_rate:'Débit de sortie', primary_flow_rate:'Débit primaire', exhaust_runner_volume:'Volume conduit échappement', audio_volume:'Volume sonore',
+  redline:'Zone rouge', starter_torque:'Couple du démarreur', starter_speed:'Vitesse du démarreur', simulation_frequency:'Fréquence de simulation (Hz)', throttle_gamma:'Courbe du papillon',
+  rev_limit:'Coupure d\'allumage (limiteur)', limiter_duration:'Durée de coupure (s)', idle_throttle_plate_position:'Position papillon au ralenti', max_burning_efficiency:'Rendement de combustion max' };
+
+function engineText() {
+  let t = D.simple(base, sp);
+  if (Object.keys(edits).length) { const d = D.parse(t); t = D.apply(t, d, edits); }
+  if (tcurve) t = D.withTiming(t, tcurve);
+  return t;
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'on') for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn); else if (k === 'class') e.className = v; else e.setAttribute(k, v); }
+  kids.flat().forEach(c => e.append(c && c.nodeType ? c : document.createTextNode(c ?? '')));
+  return e;
+}
+function slider(label, hint, min, max, step, value, fmt, onInput) {
+  const v = el('span', { class: 'val' }, fmt(value));
+  const r = el('input', { type: 'range', min, max, step, value, on: { input: e => { const x = parseFloat(e.target.value); v.textContent = fmt(x); onInput(x); } } });
+  r.addEventListener('change', render);
+  return el('div', { class: 'row' }, el('label', {}, label, hint ? el('small', {}, hint) : ''), v, el('div', { class: 'slider' }, r));
+}
+function numField(f, label) {
+  const cur = edits[f.id] ?? f.value;
+  const inp = el('input', { type: 'number', step: 'any', value: cur, on: { change: e => { const x = parseFloat(e.target.value); if (isFinite(x)) { edits[f.id] = x; refresh(); } } } });
+  return el('div', { class: 'row' }, el('label', {}, label || FR[f.key] || f.key || f.text, el('small', {}, f.text.length > 70 ? f.text.slice(0, 70) + '…' : f.text)), el('span', {}, inp, ' ', UNIT_LABEL[f.unit] || f.unit || ''));
+}
+
+function renderEngine(doc) {
+  const box = $('engine'); box.replaceChildren();
+  const d0 = D.displacementL(base);
+  if (mode === 'simple') {
+    $('engineSub').textContent = 'Quelques réglages globaux ; le reste est mis à l\'échelle de façon cohérente (rapport volumétrique conservé).';
+    box.append(
+      slider('Cylindrée', 'Alésage, course, conduits et soupapes suivent.', Math.max(0.4, d0 / 3).toFixed(1), (d0 * 3).toFixed(1), 0.05, sp.displacementL ?? +d0.toFixed(2), v => v.toFixed(2) + ' L', v => { sp.displacementL = v; edits = {}; }),
+      slider('Zone rouge', 'Le limiteur de l\'ECU suit.', 3000, 12000, 100, sp.redlineRpm ?? (D.parse(base.text).fields.find(f => f.key === 'redline')?.value || 6500), v => Math.round(v) + ' tr/min', v => { sp.redlineRpm = v; }),
+      slider('Caractère des cames', 'Gauche : couple en bas. Droite : puissance en haut.', -1, 1, 0.05, sp.camBias ?? 0, v => (v < -0.05 ? 'couple ' : v > 0.05 ? 'puissance ' : 'neutre ') + (v * 20).toFixed(0) + '°', v => { sp.camBias = v; }),
+      slider('Longueur d\'échappement', 'Multiplie tous les tubes primaires.', 0.5, 1.8, 0.05, sp.headerScale ?? 1, v => '×' + v.toFixed(2), v => { sp.headerScale = v; }),
+      el('div', { class: 'row' }, el('label', {}, 'Collecteurs', el('small', {}, '« Inégaux » garde les longueurs du modèle (grondement). « Égaux » les moyenne.')),
+        el('span', {}, el('select', { on: { change: e => { sp.headerMode = e.target.value; refresh(); } } },
+          ...[['template', 'Comme le modèle'], ['equal', 'Égaux']].map(([v, l]) => { const o = el('option', { value: v }, l); if ((sp.headerMode || 'template') === v) o.selected = true; return o; }))))
+    );
+  } else if (mode === 'medium') {
+    $('engineSub').textContent = 'Dimensions, cames, admission et échappement. Les champs absents du modèle ne sont pas affichés.';
+    const cr = D.compressionRatio(doc);
+    if (isFinite(cr)) {
+      const c = doc.fields.find(f => f.key === 'chamber_volume');
+      const bore = doc.fields.find(f => f.key === 'bore'), stroke = doc.fields.find(f => f.key === 'stroke');
+      const vd = Math.PI / 4 * D.si(bore) ** 2 * D.si(stroke);
+      box.append(h3('Rapport volumétrique'), el('div', { class: 'row' }, el('label', {}, 'Rapport volumétrique', el('small', {}, 'Règle le volume de chambre (volume balayé / (rapport − 1)).')),
+        el('span', {}, el('input', { type: 'number', step: 0.1, min: 6, max: 20, value: cr.toFixed(2), on: { change: e => { const r = parseFloat(e.target.value); if (r > 1) { edits[c.id] = (vd / (r - 1)) / (D.UNIT_SI[c.unit] || 1); refresh(); } } } }))));
+    }
+    D.groups(doc, D.MEDIUM).forEach(g => { box.append(h3(g.title)); const seen = {}; g.fields.forEach(f => { seen[f.key] = (seen[f.key] || 0) + 1; const n = g.fields.filter(x => x.key === f.key).length; box.append(numField(f, (FR[f.key] || f.key) + (n > 1 ? ' #' + seen[f.key] : ''))); }); });
+  } else {
+    $('engineSub').textContent = 'Tous les nombres du script, groupés par bloc. Filtre par mot-clé.';
+    const q = el('input', { type: 'text', placeholder: 'filtrer (ex. cam, primary, mass)…', style: 'width:100%', on: { input: e => fillFull(e.target.value) } });
+    const list = el('div'); box.append(q, list);
+    function fillFull(filter) {
+      list.replaceChildren(); const f0 = (filter || '').toLowerCase(); let sec = null;
+      doc.fields.filter(f => !D.ECU_KEYS.includes(f.key) && (!f0 || (f.key + ' ' + f.text + ' ' + f.section).toLowerCase().includes(f0))).forEach(f => {
+        if (f.section !== sec) { sec = f.section; list.append(h3(sec)); } list.append(numField(f, f.key || '(valeur)')); });
+    }
+    fillFull('');
+  }
+}
+const h3 = t => el('h3', {}, t);
+
+function renderEcu(doc) {
+  const box = $('ecu'); box.replaceChildren();
+  const t = D.timing(engineText());
+  if (mode === 'simple') {
+    $('ecuSub').textContent = 'Un style d\'ECU : décale la carte d\'avance et la coupure d\'allumage.';
+    const styles = [['eco', 'Éco', 'Avance −4°, coupure juste au-dessus de la zone rouge.'], ['standard', 'Standard', 'Carte d\'origine du modèle.'], ['sport', 'Sport', 'Avance +3°, coupure 400 tr/min plus haut.']];
+    box.append(el('div', { class: 'cards' }, styles.map(([k, n, d]) => el('div', { class: 'card' + ((sp.ecuStyle || 'standard') === k ? ' on' : ''), on: { click: () => { sp.ecuStyle = k; refresh(); } } }, el('b', {}, n), el('span', {}, d)))));
+  } else {
+    $('ecuSub').textContent = 'Carte d\'avance à l\'allumage et limiteur. L\'avance est en degrés avant le point mort haut.';
+    if (t) {
+      const pts = (tcurve || t.points).map(p => ({ ...p }));
+      const commit = () => { tcurve = pts.slice().sort((a, b) => a.rpm - b.rpm); refresh(); };
+      const tb = el('table', { class: 't' }, el('tr', {}, el('th', {}, 'Régime (tr/min)'), el('th', {}, 'Avance (°)'), el('th', {}, '')));
+      pts.forEach((p, i) => tb.append(el('tr', {}, el('td', {}, el('input', { type: 'number', value: p.rpm, step: 100, on: { change: e => { p.rpm = parseFloat(e.target.value) || 0; commit(); } } })),
+        el('td', {}, el('input', { type: 'number', value: p.deg, step: 1, on: { change: e => { p.deg = parseFloat(e.target.value) || 0; commit(); } } })),
+        el('td', {}, el('button', { class: 'b', on: { click: () => { pts.splice(i, 1); commit(); } } }, '×')))));
+      box.append(tb, el('div', { style: 'margin-top:8px' }, el('button', { class: 'b', on: { click: () => { const last = pts[pts.length - 1] || { rpm: 0, deg: 20 }; pts.push({ rpm: last.rpm + 1000, deg: last.deg }); commit(); } } }, '+ point')));
+      box.append(chart(pts.slice().sort((a, b) => a.rpm - b.rpm)));
+    }
+    const ecuFields = doc.fields.filter(f => D.ECU_KEYS.includes(f.key) && (mode === 'full' || f.key !== 'max_burning_efficiency'));
+    box.append(h3('Limiteur et ralenti'), ...ecuFields.map(f => numField(f)));
+  }
+}
+function chart(pts) {
+  const W = 400, H = 130, P = 24, xs = pts.map(p => p.rpm), ys = pts.map(p => p.deg);
+  const x0 = 0, x1 = Math.max(...xs, 1000) * 1.05, y1 = Math.max(...ys, 10) * 1.2;
+  const X = v => P + (v - x0) / (x1 - x0) * (W - P - 8), Y = v => H - 18 - v / y1 * (H - 28);
+  const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  s.innerHTML = `<polyline fill="none" stroke="#ff8a3d" stroke-width="2" points="${pts.map(p => X(p.rpm) + ',' + Y(p.deg)).join(' ')}"/>` +
+    pts.map(p => `<circle cx="${X(p.rpm)}" cy="${Y(p.deg)}" r="3.5" fill="#3dc6ff"/>`).join('') +
+    `<text x="${P}" y="${H - 4}" fill="#98a0ae" font-size="10">0 tr/min</text><text x="${W - 70}" y="${H - 4}" fill="#98a0ae" font-size="10">${Math.round(x1)} tr/min</text>` +
+    `<text x="4" y="12" fill="#98a0ae" font-size="10">${Math.round(y1)}°</text>`;
+  return s;
+}
+
+function refresh() { render(); }
+function render() {
+  const text = engineText(), doc = D.parse(text);
+  renderEngine(D.parse(D.simple(base, sp)).fields.length ? D.parse(text) : doc);
+  renderEcu(doc);
+  $('out').value = text;
+  const name = (/name:\s*"([^"]+)"/.exec(text) || [])[1] || 'moteur';
+  const rl = doc.fields.find(f => f.key === 'redline'), lim = doc.fields.find(f => f.key === 'rev_limit'), tm = D.timing(text);
+  $('stats').replaceChildren(...[['Cylindres', doc.cylinders], ['Cylindrée', D.displacementL(doc).toFixed(2) + ' L'], ['Rapport vol.', D.compressionRatio(doc).toFixed(1) + ':1'],
+    ['Zone rouge', rl ? rl.value + ' tr/min' : '–'], ['Coupure', lim ? lim.value + ' tr/min' : '–'], ['Avance max', tm ? Math.max(...tm.points.map(p => p.deg)) + '°' : '–']]
+    .map(([k, v]) => el('span', { class: 'chip' }, k + ' ', el('b', {}, String(v)))));
+  const file = 'custom_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '.mr';
+  $('dl').dataset.file = file;
+  $('how').textContent = `1. Enregistre le fichier dans  assets/engines/custom/${file}\n2. Dans assets/main.mr, remplace la ligne d'import du moteur par :\n   import "engines/custom/${file}"\n3. Relance le jeu (il charge assets/main.mr au démarrage).`;
+}
+
+function setTemplate(i) { tpl = TEMPLATES[i]; base = D.parse(tpl.text); sp = {}; edits = {}; tcurve = null; render(); }
+$('preset').append(...TEMPLATES.map((t, i) => el('option', { value: i }, t.label)));
+$('preset').addEventListener('change', e => setTemplate(+e.target.value));
+$('mode').addEventListener('click', e => { const m = e.target.dataset.m; if (!m) return; mode = m; [...$('mode').children].forEach(b => b.classList.toggle('on', b.dataset.m === m)); render(); });
+$('reset').addEventListener('click', () => setTemplate(+$('preset').value));
+$('copy').addEventListener('click', () => navigator.clipboard.writeText($('out').value));
+$('dl').addEventListener('click', () => { const a = el('a', { href: URL.createObjectURL(new Blob([$('out').value], { type: 'text/plain' })), download: $('dl').dataset.file }); document.body.append(a); a.click(); a.remove(); });
+const def = Math.max(0, TEMPLATES.findIndex(t => /uh\.mr$/.test(t.file)));
+$('preset').value = def; setTemplate(def);
+</script>
+</body>
+</html>
