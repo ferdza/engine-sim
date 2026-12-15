@@ -192,9 +192,10 @@ int main(int argc, char **argv) {
             }
         }
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
-        std::printf("%.0f, %.2f, %.2f, %.2f   [engine rpm %.0f, throttle %.3f, manifold %.1f kPa, ignition %d]\n", rpm,
+        std::printf("%.0f, %.2f, %.2f, %.2f   [engine rpm %.0f, throttle %.3f, manifold %.1f kPa, ignition %d, collector %.1f kPa]\n", rpm,
                     torqueSum / samples, powerSum / samples / 1000.0, us / steps, engine->getRpm(),
-                    engine->getThrottle(), engine->getManifoldPressure() / 1000.0, (int)engine->getIgnitionModule()->m_enabled);
+                    engine->getThrottle(), engine->getManifoldPressure() / 1000.0, (int)engine->getIgnitionModule()->m_enabled,
+                    engine->getExhaustSystem(0)->getSystem()->pressure() / 1000.0);
         std::fflush(stdout);
     }
 

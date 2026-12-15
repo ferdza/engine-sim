@@ -20,3 +20,17 @@ No published full torque curve found: these are peak anchors only (peak torque ~
 ## Not found / not used
 - No vehicle stationary-noise database for cars (UN R51 text only; U.1/U.2 fields are mostly motorcycles).
 - OpenWAM (GPLv3) used as a methods reference only; no code copied.
+
+## Unequal-length headers (OEM EJ rumble)
+- Mechanism (unequal runners make pulses reach the collector off-beat; firing order unchanged):
+  https://www.slashgear.com/1970710/subaru-unequal-length-headers-rumble-sound ,
+  https://www.jalopnik.com/1933843/subaru-unequal-header-length-exhaust-sound/ ,
+  https://www.carthrottle.com/posts/subaru-boxer-rumble-exhaust-explained
+- Exact per-cylinder primary lengths were NOT found. One aftermarket design (GrimmSpeed) uses banks of equal runners with one
+  set 1.5x the other; a forum guess pairs cylinders 1-3 / 2-4 at different lengths. The script 02_subaru_ej25_uh.mr (2", 3",
+  500 mm, 550 mm primaries + 24" collector tube) is the project's own choice and is unverified against a real header.
+- Simulated effect (tools/order_analysis.py): half orders 1.5/2.5/3.5 rise ~10-15 dB versus the equal-length script.
+
+## 1-D exhaust robustness across the stock engines (3000 rpm, full throttle, N*m; lumped -> ES_PRIMARY=1 ES_TAILPIPE=1.5)
+2JZ 334 -> 338, GM LS V8 711 -> 723, Ferrari F136 V8 472 -> 428, Merlin V12 1848 -> 1906, odd-fire V6 285 -> 299, LFA V10 433 -> 301.
+Not validated against real engines; the LFA drop (-30%) and the cost (V10 ~160 us/step vs 57) need work.

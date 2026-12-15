@@ -1,6 +1,7 @@
 #include "../include/combustion_chamber.h"
 #include "../exhaust1d/pipe1d.h"
 #include <cstdlib>
+#include <cstdio>
 
 #include "../include/constants.h"
 #include "../include/units.h"
@@ -101,12 +102,16 @@ void CombustionChamber::initialize(const Parameters &params) {
     const double totalExhaustRunnerVolume = m_head->getExhaustRunnerVolume() + exhaustTubeVolume;
     const double overallExhaustRunnerLength = totalExhaustRunnerVolume / exhaustRunnerCrossSection;
     const bool primary1d = std::getenv("ES_PRIMARY") != nullptr && exhaustTubeLength > 0.05;
+    // The port node is explicitly coupled to the pipe, so it must hold a plausible port volume: at least 10% of
+    // the cylinder swept volume (about the size of a real exhaust port), or the pressure diverges on big cylinders.
+    const double sweptVolume = m_head->getCylinderBank()->boreSurfaceArea() * 2 * m_piston->getRod()->getCrankshaft()->getThrow();
+    const double portVolume = std::max(m_head->getExhaustRunnerVolume(), 0.1 * sweptVolume);
     m_exhaustRunnerAndPrimary.initialize(
         units::pressure(1.0, units::atm),
-        primary1d ? std::max(m_head->getExhaustRunnerVolume(), 1e-5) : totalExhaustRunnerVolume,
+        primary1d ? portVolume : totalExhaustRunnerVolume,
         units::celcius(25.0));
     m_exhaustRunnerAndPrimary.setGeometry(
-        primary1d ? std::max(m_head->getExhaustRunnerVolume(), 1e-5) / exhaustRunnerCrossSection : overallExhaustRunnerLength,
+        primary1d ? portVolume / exhaustRunnerCrossSection : overallExhaustRunnerLength,
         exhaustRunnerWidth,
         1.0,
         0.0);
@@ -311,9 +316,13 @@ void CombustionChamber::flow(double dt) {
         m_primary->setLeft(Pipe1D::End::Inflow, std::max(port->pressure(), 1.0), std::max(port->temperature(), 200.0));
         m_primary->setRight(Pipe1D::End::Inflow, std::max(collector->pressure(), 1.0), std::max(collector->temperature(), 200.0));
         m_primaryAcc += dt;
-        const double h = std::min(m_primary->stableDt(0.8), 4 * dt);   // coupling lag of at most 4 substeps
-        if (m_primaryAcc >= h) {
-            m_primary->step(m_primaryAcc);
+        if (m_primaryAcc >= std::min(m_primary->stableDt(0.8), 4 * dt)) {   // coupling lag of at most 4 substeps
+            double remaining = m_primaryAcc;
+            for (int guard = 0; remaining > 0 && guard < 64; ++guard) {   // never exceed the stable step
+                const double h = std::min(remaining, m_primary->stableDt(0.8));
+                m_primary->step(h);
+                remaining -= h;
+            }
             m_primaryAcc = 0;
         }
 

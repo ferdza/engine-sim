@@ -116,10 +116,11 @@ void ExhaustSystem::process(double dt) {
         m_flow = 0;
         m_tailAcc += dt;
         const double h = m_tail->stableDt(0.8);
-        while (m_tailAcc >= h) {
+        for (int guard = 0; m_tailAcc >= h && guard < 64; ++guard) {   // cap: a blown-up state must not hang the sim
             stepTail(h);
             m_tailAcc -= h;
         }
+        if (m_tailAcc >= h) m_tailAcc = 0;
     }
     else {
         m_flow = m_system.flow(flowParams);

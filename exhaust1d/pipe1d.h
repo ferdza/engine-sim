@@ -20,7 +20,8 @@ class Pipe1D {
 
         Pipe1D(int cells, double length, double gamma, double gasConstant = 287.0)
             : m_n(cells), m_len(length), m_dx(length / cells), m_gamma(gamma), m_R(gasConstant),
-              m_u(cells + 4), m_aC(cells + 4, 1.0), m_aF(cells + 5, 1.0) {}
+              m_u(cells + 4), m_aC(cells + 4, 1.0), m_aF(cells + 5, 1.0),
+              m_critRatio(std::pow(2 / (gamma + 1), gamma / (gamma - 1))) {}
 
         // Cross-section area as a function of the position x in [0, L] (m^2).
         void setArea(const std::function<double(double)> &area) {
@@ -38,6 +39,7 @@ class Pipe1D {
 
         void setPrimitive(int i, double rho, double u, double p) {
             m_u[i + 2] = {rho, rho * u, p / (m_gamma - 1) + 0.5 * rho * u * u};
+            if (m_rhoRef == 0) { m_rhoRef = rho; m_pRef = p; }
         }
         double rho(int i) const { return m_u[i + 2].rho; }
         double vel(int i) const { return m_u[i + 2].mom / m_u[i + 2].rho; }
@@ -86,8 +88,11 @@ class Pipe1D {
             const double c = 0.5 * dt / m_dx;
             for (int i = 1; i < n + 3; ++i) {
                 const Cons s = slope(m_u[i - 1], m_u[i], m_u[i + 1]);
-                const Cons l = {m_u[i].rho - 0.5 * s.rho, m_u[i].mom - 0.5 * s.mom, m_u[i].E - 0.5 * s.E};
-                const Cons r = {m_u[i].rho + 0.5 * s.rho, m_u[i].mom + 0.5 * s.mom, m_u[i].E + 0.5 * s.E};
+                Cons l = {m_u[i].rho - 0.5 * s.rho, m_u[i].mom - 0.5 * s.mom, m_u[i].E - 0.5 * s.E};
+                Cons r = {m_u[i].rho + 0.5 * s.rho, m_u[i].mom + 0.5 * s.mom, m_u[i].E + 0.5 * s.E};
+                if (!admissible(l) || !admissible(r)) {   // positivity: drop the slope where the reconstruction fails
+                    l = r = m_u[i];
+                }
                 const Cons fl = flux(l), fr = flux(r);
                 const double am = m_aF[i], ap = m_aF[i + 1], ac = m_aC[i];
                 const double dm = -c / ac * (ap * fr.rho - am * fl.rho);
@@ -95,6 +100,7 @@ class Pipe1D {
                 const double de = -c / ac * (ap * fr.E - am * fl.E);
                 uL[i] = {l.rho + dm, l.mom + dq, l.E + de};
                 uR[i] = {r.rho + dm, r.mom + dq, r.E + de};
+                if (!admissible(uL[i]) || !admissible(uR[i])) uL[i] = uR[i] = m_u[i];   // first-order fallback
             }
             for (int j = 0; j <= n; ++j) f[j] = hllc(uR[j + 1], uL[j + 2]);
             // a solid wall passes no mass or energy; only the pressure force (exact conservation)
@@ -111,6 +117,7 @@ class Pipe1D {
                 u.mom -= k / ac * (ap * f[j + 1].mom - am * f[j].mom) - k * p * (ap - am) / ac;
                 u.E -= k / ac * (ap * f[j + 1].E - am * f[j].E);
                 sources(u, ac, dt);
+                floorState(u);
             }
         }
 
@@ -125,6 +132,15 @@ class Pipe1D {
                 const double T = press(u) / (u.rho * m_R);
                 u.E += dt * m_h * (m_tw - T) * 4 / d;
             }
+        }
+        bool admissible(const Cons &c) const { return c.rho > 0 && press(c) > 0; }   // also false for NaN
+        // shortcut: floors density and pressure in a cell that a strong rarefaction drove to vacuum;
+        // that cell loses conservation, which only matters in pathological blowdowns.
+        void floorState(Cons &c) const {
+            const double rhoMin = 1e-3 * m_rhoRef, pMin = 1e-3 * m_pRef;   // relative to the initial state
+            if (!(c.rho > rhoMin)) c.rho = rhoMin;
+            const double kin = 0.5 * c.mom * c.mom / c.rho;
+            if (!(press(c) > pMin)) c.E = kin + pMin / (m_gamma - 1);
         }
         double press(const Cons &c) const {
             return (m_gamma - 1) * (c.E - 0.5 * c.mom * c.mom / c.rho);
@@ -178,7 +194,9 @@ class Pipe1D {
                 case End::External: return c;   // handled in applyEnds
                 case End::Inflow: {   // isentropic from stagnation (p0 = a, T0 = b) at the interior pressure
                     const double cp = m_gamma * m_R / (m_gamma - 1);
-                    const double pp = std::min(p, bc.a);
+                    // entrance of a constant-area pipe is at most sonic: bound the ghost pressure at the critical ratio
+                    const double pCrit = bc.a * m_critRatio;
+                    const double pp = std::max(std::min(p, bc.a), pCrit);
                     const double T = bc.b * std::pow(pp / bc.a, (m_gamma - 1) / m_gamma);
                     const double ug = sign * std::sqrt(2 * cp * std::max(bc.b - T, 0.0));
                     const double rg = pp / (m_R * T);
@@ -198,6 +216,8 @@ class Pipe1D {
         }
 
         std::vector<Cons> m_uL, m_uR, m_f2;
+        double m_critRatio;   // p*/p0 of a sonic throat
+        double m_rhoRef = 0, m_pRef = 0;   // first primitive state set, scale for the positivity floors
         double m_fluxL = 0, m_fluxR = 0;
         int m_n;
         double m_len, m_dx, m_gamma, m_R;
