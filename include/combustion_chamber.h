@@ -10,6 +10,8 @@
 #include "fuel.h"
 
 class Engine;
+class Pipe1D;
+
 class CombustionChamber : public atg_scs::ForceGenerator {
     public:
         struct Parameters {
@@ -82,6 +84,9 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         GasSystem m_system;
         GasSystem m_intakeRunnerAndManifold;
         GasSystem m_exhaustRunnerAndPrimary;
+        // Optional 1-D primary tube (env ES_PRIMARY=1): the runner node becomes just the port volume.
+        Pipe1D *m_primary = nullptr;
+        double m_primaryAcc = 0;
         FlameEvent m_flameEvent;
         bool m_lit;
 

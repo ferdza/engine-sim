@@ -1,4 +1,6 @@
 #include "../include/combustion_chamber.h"
+#include "../exhaust1d/pipe1d.h"
+#include <cstdlib>
 
 #include "../include/constants.h"
 #include "../include/units.h"
@@ -98,18 +100,30 @@ void CombustionChamber::initialize(const Parameters &params) {
     const double exhaustTubeVolume = exhaustRunnerCrossSection * exhaustTubeLength;
     const double totalExhaustRunnerVolume = m_head->getExhaustRunnerVolume() + exhaustTubeVolume;
     const double overallExhaustRunnerLength = totalExhaustRunnerVolume / exhaustRunnerCrossSection;
+    const bool primary1d = std::getenv("ES_PRIMARY") != nullptr && exhaustTubeLength > 0.05;
     m_exhaustRunnerAndPrimary.initialize(
         units::pressure(1.0, units::atm),
-        totalExhaustRunnerVolume,
+        primary1d ? std::max(m_head->getExhaustRunnerVolume(), 1e-5) : totalExhaustRunnerVolume,
         units::celcius(25.0));
     m_exhaustRunnerAndPrimary.setGeometry(
-        overallExhaustRunnerLength,
+        primary1d ? std::max(m_head->getExhaustRunnerVolume(), 1e-5) / exhaustRunnerCrossSection : overallExhaustRunnerLength,
         exhaustRunnerWidth,
         1.0,
         0.0);
+
+    if (primary1d) {
+        const int cells = std::max(4, (int)std::ceil(exhaustTubeLength / 0.06));
+        m_primary = new Pipe1D(cells, exhaustTubeLength, 1.4, constants::R / units::AirMolecularMass);
+        m_primary->setArea([exhaustRunnerCrossSection](double) { return exhaustRunnerCrossSection; });
+        m_primary->setFriction(0.03);
+        const double T = units::celcius(25.0), p = units::pressure(1.0, units::atm);
+        for (int i = 0; i < cells; ++i) m_primary->setPrimitive(i, p * units::AirMolecularMass / (constants::R * T), 0.0, p);
+    }
 }
 
 void CombustionChamber::destroy() {
+    delete m_primary;
+    m_primary = nullptr;
     if (m_pistonSpeed != nullptr) delete[] m_pistonSpeed;
     if (m_pressure != nullptr) delete[] m_pressure;
 
@@ -291,14 +305,40 @@ void CombustionChamber::flow(double dt) {
     m_system.dissipateExcessVelocity();
     m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
 
-    flowParams.k_flow = m_primaryToCollectorFlowRate;
-    flowParams.crossSectionArea_0 = m_head->getExhaustRunnerCrossSectionArea();
-    flowParams.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
-    flowParams.direction_x = 1.0;
-    flowParams.direction_y = 0.0;
-    flowParams.system_0 = &m_exhaustRunnerAndPrimary;
-    flowParams.system_1 = exhaust->getSystem();
-    GasSystem::flow(flowParams);
+    if (m_primary != nullptr) {
+        // port node -> 1-D primary -> collector node. shortcut: no momentum exchange with the nodes, constant gamma.
+        GasSystem *port = &m_exhaustRunnerAndPrimary, *collector = exhaust->getSystem();
+        m_primary->setLeft(Pipe1D::End::Inflow, std::max(port->pressure(), 1.0), std::max(port->temperature(), 200.0));
+        m_primary->setRight(Pipe1D::End::Inflow, std::max(collector->pressure(), 1.0), std::max(collector->temperature(), 200.0));
+        m_primaryAcc += dt;
+        const double h = std::min(m_primary->stableDt(0.8), 4 * dt);   // coupling lag of at most 4 substeps
+        if (m_primaryAcc >= h) {
+            m_primary->step(m_primaryAcc);
+            m_primaryAcc = 0;
+        }
+
+        double left, right;
+        m_primary->takeFluxes(left, right);
+        const double dnL = left / units::AirMolecularMass, dnR = right / units::AirMolecularMass;   // + = port->pipe, pipe->collector
+        const int dof = port->degreesOfFreedom();
+        const double lim = 0.5;
+        if (dnL > 0) port->loseN(std::min(dnL, lim * port->n()), port->kineticEnergyPerMol());
+        else if (dnL < 0) port->gainN(std::min(-dnL, lim * m_primary->mass() / units::AirMolecularMass),
+                                      GasSystem::kineticEnergyPerMol(m_primary->temperature(0), dof), port->mix());
+        const int last = m_primary->cells() - 1;
+        if (dnR > 0) collector->gainN(dnR, GasSystem::kineticEnergyPerMol(m_primary->temperature(last), dof), port->mix());
+        else if (dnR < 0) collector->loseN(std::min(-dnR, lim * collector->n()), collector->kineticEnergyPerMol());
+    }
+    else {
+        flowParams.k_flow = m_primaryToCollectorFlowRate;
+        flowParams.crossSectionArea_0 = m_head->getExhaustRunnerCrossSectionArea();
+        flowParams.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
+        flowParams.direction_x = 1.0;
+        flowParams.direction_y = 0.0;
+        flowParams.system_0 = &m_exhaustRunnerAndPrimary;
+        flowParams.system_1 = exhaust->getSystem();
+        GasSystem::flow(flowParams);
+    }
 
     m_intakeRunnerAndManifold.updateVelocity(dt, intake->getVelocityDecay());
     m_system.updateVelocity(dt, 0.5);

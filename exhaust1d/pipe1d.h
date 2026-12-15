@@ -58,6 +58,7 @@ class Pipe1D {
         void setExternal(bool right, double rho, double u, double p) {
             (right ? m_extR : m_extL) = {rho, rho * u, p / (m_gamma - 1) + 0.5 * rho * u * u};
         }
+        int cells() const { return m_n; }
         double mass() const {
             double m = 0;
             for (int i = 0; i < m_n; ++i) m += m_u[i + 2].rho * m_aC[i + 2] * m_dx;
@@ -80,7 +81,8 @@ class Pipe1D {
         void step(double dt) {
             applyEnds();
             const int n = m_n;
-            std::vector<Cons> uL(n + 4), uR(n + 4);
+            std::vector<Cons> &uL = m_uL, &uR = m_uR, &f = m_f2;   // reused buffers: no allocation per step
+            uL.resize(n + 4); uR.resize(n + 4); f.resize(n + 1);
             const double c = 0.5 * dt / m_dx;
             for (int i = 1; i < n + 3; ++i) {
                 const Cons s = slope(m_u[i - 1], m_u[i], m_u[i + 1]);
@@ -94,7 +96,6 @@ class Pipe1D {
                 uL[i] = {l.rho + dm, l.mom + dq, l.E + de};
                 uR[i] = {r.rho + dm, r.mom + dq, r.E + de};
             }
-            std::vector<Cons> f(n + 1);
             for (int j = 0; j <= n; ++j) f[j] = hllc(uR[j + 1], uL[j + 2]);
             // a solid wall passes no mass or energy; only the pressure force (exact conservation)
             if (m_left.type == End::Wall) f[0].rho = f[0].E = 0;
@@ -196,6 +197,7 @@ class Pipe1D {
             }
         }
 
+        std::vector<Cons> m_uL, m_uR, m_f2;
         double m_fluxL = 0, m_fluxR = 0;
         int m_n;
         double m_len, m_dx, m_gamma, m_R;
