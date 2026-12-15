@@ -1,22 +1,40 @@
 #ifndef ATG_ENGINE_SIM_PIPE1D_H
 #define ATG_ENGINE_SIM_PIPE1D_H
 
-// 1-D compressible Euler solver for a constant-area pipe (SI units, ideal gas):
-// MUSCL-Hancock, HLLC flux, minmod limiter, second order in space and time.
-// shortcut: constant area, constant gamma, no friction / wall heat, simple ends --
-// add area change, friction, heat loss and proper subsonic/choked outlets before engine use.
+// Quasi-1D compressible Euler solver for a pipe of varying area (SI units, ideal gas):
+// MUSCL-Hancock, HLLC flux, minmod limiter, second order; area-ratio source term that keeps a
+// resting gas at rest; Darcy wall friction (adiabatic, semi-implicit) and Newton wall cooling.
+// shortcut: constant gamma, circular section, subsonic ends only (no choked outflow),
+// area changes must be gentle -- add variable gamma, junctions and choked outlets before engine use.
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 class Pipe1D {
     public:
         struct Cons { double rho, mom, E; };
-        enum class End { Wall, OpenAmbient };
+        enum class End { Wall, OpenAmbient, Inflow, BackPressure };
+        struct Bc { End type = End::Wall; double a = 101325.0, b = 300.0; };   // a: p (or p0), b: T0
 
-        Pipe1D(int cells, double length, double gamma)
-            : m_n(cells), m_dx(length / cells), m_gamma(gamma), m_u(cells + 4) {}
+        Pipe1D(int cells, double length, double gamma, double gasConstant = 287.0)
+            : m_n(cells), m_len(length), m_dx(length / cells), m_gamma(gamma), m_R(gasConstant),
+              m_u(cells + 4), m_aC(cells + 4, 1.0), m_aF(cells + 5, 1.0) {}
+
+        // Cross-section area as a function of the position x in [0, L] (m^2).
+        void setArea(const std::function<double(double)> &area) {
+            auto at = [&](double x) { return area(std::min(std::max(x, 0.0), m_len)); };
+            for (int i = 0; i < m_n + 4; ++i) m_aC[i] = at((i - 1.5) * m_dx);
+            for (int j = 0; j < m_n + 5; ++j) m_aF[j] = at((j - 2) * m_dx);
+        }
+        void setFriction(double darcyF) { m_f = darcyF; }
+        void setWallHeat(double h, double wallTemperature) { m_h = h; m_tw = wallTemperature; }
+        void setLeft(End t, double a = 101325.0, double b = 300.0) { m_left = {t, a, b}; }
+        void setRight(End t, double a = 101325.0, double b = 300.0) { m_right = {t, a, b}; }
+        void setEnds(End left, End right, double pAmbient) {   // convenience for Wall/OpenAmbient
+            setLeft(left, pAmbient); setRight(right, pAmbient);
+        }
 
         void setPrimitive(int i, double rho, double u, double p) {
             m_u[i + 2] = {rho, rho * u, p / (m_gamma - 1) + 0.5 * rho * u * u};
@@ -24,10 +42,14 @@ class Pipe1D {
         double rho(int i) const { return m_u[i + 2].rho; }
         double vel(int i) const { return m_u[i + 2].mom / m_u[i + 2].rho; }
         double pressure(int i) const { return press(m_u[i + 2]); }
+        double temperature(int i) const { return press(m_u[i + 2]) / (m_u[i + 2].rho * m_R); }
+        double mach(int i) const { return vel(i) / std::sqrt(m_gamma * pressure(i) / rho(i)); }
+        double area(int i) const { return m_aC[i + 2]; }
         double dx() const { return m_dx; }
-
-        void setEnds(End left, End right, double pAmbient) {
-            m_left = left; m_right = right; m_pAmb = pAmbient;
+        double mass() const {
+            double m = 0;
+            for (int i = 0; i < m_n; ++i) m += m_u[i + 2].rho * m_aC[i + 2] * m_dx;
+            return m;
         }
 
         // Largest stable step for the current state.
@@ -44,27 +66,48 @@ class Pipe1D {
             applyEnds();
             const int n = m_n;
             std::vector<Cons> uL(n + 4), uR(n + 4);
+            const double c = 0.5 * dt / m_dx;
             for (int i = 1; i < n + 3; ++i) {
-                Cons s = slope(m_u[i - 1], m_u[i], m_u[i + 1]);
-                Cons l = {m_u[i].rho - 0.5 * s.rho, m_u[i].mom - 0.5 * s.mom, m_u[i].E - 0.5 * s.E};
-                Cons r = {m_u[i].rho + 0.5 * s.rho, m_u[i].mom + 0.5 * s.mom, m_u[i].E + 0.5 * s.E};
+                const Cons s = slope(m_u[i - 1], m_u[i], m_u[i + 1]);
+                const Cons l = {m_u[i].rho - 0.5 * s.rho, m_u[i].mom - 0.5 * s.mom, m_u[i].E - 0.5 * s.E};
+                const Cons r = {m_u[i].rho + 0.5 * s.rho, m_u[i].mom + 0.5 * s.mom, m_u[i].E + 0.5 * s.E};
                 const Cons fl = flux(l), fr = flux(r);
-                const double c = 0.5 * dt / m_dx;
-                uL[i] = {l.rho + c * (fl.rho - fr.rho), l.mom + c * (fl.mom - fr.mom), l.E + c * (fl.E - fr.E)};
-                uR[i] = {r.rho + c * (fl.rho - fr.rho), r.mom + c * (fl.mom - fr.mom), r.E + c * (fl.E - fr.E)};
+                const double am = m_aF[i], ap = m_aF[i + 1], ac = m_aC[i];
+                const double dm = -c / ac * (ap * fr.rho - am * fl.rho);
+                const double dq = -c / ac * (ap * fr.mom - am * fl.mom) + c * press(m_u[i]) * (ap - am) / ac;
+                const double de = -c / ac * (ap * fr.E - am * fl.E);
+                uL[i] = {l.rho + dm, l.mom + dq, l.E + de};
+                uR[i] = {r.rho + dm, r.mom + dq, r.E + de};
             }
             std::vector<Cons> f(n + 1);
-            for (int i = 0; i <= n; ++i) f[i] = hllc(uR[i + 1], uL[i + 2]);
-            for (int i = 0; i < n; ++i) {
-                const double c = dt / m_dx;
-                Cons &u = m_u[i + 2];
-                u.rho -= c * (f[i + 1].rho - f[i].rho);
-                u.mom -= c * (f[i + 1].mom - f[i].mom);
-                u.E -= c * (f[i + 1].E - f[i].E);
+            for (int j = 0; j <= n; ++j) f[j] = hllc(uR[j + 1], uL[j + 2]);
+            // a solid wall passes no mass or energy; only the pressure force (exact conservation)
+            if (m_left.type == End::Wall) f[0].rho = f[0].E = 0;
+            if (m_right.type == End::Wall) f[n].rho = f[n].E = 0;
+            for (int j = 0; j < n; ++j) {
+                const int i = j + 2;
+                const double am = m_aF[i], ap = m_aF[i + 1], ac = m_aC[i], k = dt / m_dx;
+                Cons &u = m_u[i];
+                const double p = press(u);
+                u.rho -= k / ac * (ap * f[j + 1].rho - am * f[j].rho);
+                u.mom -= k / ac * (ap * f[j + 1].mom - am * f[j].mom) - k * p * (ap - am) / ac;
+                u.E -= k / ac * (ap * f[j + 1].E - am * f[j].E);
+                sources(u, ac, dt);
             }
         }
 
     private:
+        void sources(Cons &u, double area, double dt) const {
+            const double d = std::sqrt(4 * area / M_PI);
+            if (m_f > 0) {   // friction: momentum only, total energy kept (kinetic loss becomes heat)
+                const double v = u.mom / u.rho;
+                u.mom = u.rho * v / (1 + dt * m_f / (2 * d) * std::abs(v));
+            }
+            if (m_h > 0) {   // Newton cooling through the wall: 4/D heat-transfer area per unit volume
+                const double T = press(u) / (u.rho * m_R);
+                u.E += dt * m_h * (m_tw - T) * 4 / d;
+            }
+        }
         double press(const Cons &c) const {
             return (m_gamma - 1) * (c.E - 0.5 * c.mom * c.mom / c.rho);
         }
@@ -100,28 +143,42 @@ class Pipe1D {
             const Cons q = star(r, sr, ur, pr);
             return {fr.rho + sr * (q.rho - r.rho), fr.mom + sr * (q.mom - r.mom), fr.E + sr * (q.E - r.E)};
         }
-        void ghost(int g, int inner, End type) {
-            const Cons &c = m_u[inner];
-            if (type == End::Wall) {
-                m_u[g] = {c.rho, -c.mom, c.E};
-            }
-            else {
-                // pressure-release: antisymmetric p about the ambient value, isentropic density
-                const double u = c.mom / c.rho, p = press(c);
-                const double pg = std::max(2 * m_pAmb - p, 1e-3 * m_pAmb);
+        // Ghost state for an end; `inner` is the adjacent interior cell, `sign` +1 left end, -1 right end.
+        Cons ghostState(const Bc &bc, const Cons &c, double sign) const {
+            const double u = c.mom / c.rho, p = press(c);
+            auto fromPressure = [&](double pg, double ug) {
                 const double rg = c.rho * std::pow(pg / p, 1 / m_gamma);
-                m_u[g] = {rg, rg * u, pg / (m_gamma - 1) + 0.5 * rg * u * u};
+                return Cons{rg, rg * ug, pg / (m_gamma - 1) + 0.5 * rg * ug * ug};
+            };
+            switch (bc.type) {
+                case End::Wall: return {c.rho, -c.mom, c.E};
+                case End::OpenAmbient:
+                    return fromPressure(std::max(2 * bc.a - p, 1e-3 * bc.a), u);   // antisymmetric p
+                case End::BackPressure: return fromPressure(bc.a, u);
+                case End::Inflow: {   // isentropic from stagnation (p0 = a, T0 = b) at the interior pressure
+                    const double cp = m_gamma * m_R / (m_gamma - 1);
+                    const double pp = std::min(p, bc.a);
+                    const double T = bc.b * std::pow(pp / bc.a, (m_gamma - 1) / m_gamma);
+                    const double ug = sign * std::sqrt(2 * cp * std::max(bc.b - T, 0.0));
+                    const double rg = pp / (m_R * T);
+                    return {rg, rg * ug, pp / (m_gamma - 1) + 0.5 * rg * ug * ug};
+                }
             }
+            return c;
         }
         void applyEnds() {
-            ghost(1, 2, m_left); ghost(0, 3, m_left);
-            ghost(m_n + 2, m_n + 1, m_right); ghost(m_n + 3, m_n, m_right);
+            m_u[1] = ghostState(m_left, m_u[2], +1);
+            m_u[0] = ghostState(m_left, m_u[3], +1);
+            m_u[m_n + 2] = ghostState(m_right, m_u[m_n + 1], -1);
+            m_u[m_n + 3] = ghostState(m_right, m_u[m_n], -1);
         }
 
         int m_n;
-        double m_dx, m_gamma, m_pAmb = 101325.0;
-        End m_left = End::Wall, m_right = End::Wall;
+        double m_len, m_dx, m_gamma, m_R;
+        double m_f = 0, m_h = 0, m_tw = 300;
+        Bc m_left, m_right;
         std::vector<Cons> m_u;
+        std::vector<double> m_aC, m_aF;   // cell-centre areas, face areas (face j sits left of cell j)
 };
 
 #endif /* ATG_ENGINE_SIM_PIPE1D_H */

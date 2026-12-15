@@ -53,9 +53,108 @@ static void quarterWave() {
     check(periods >= 4 && std::abs(f / (c / (4 * L)) - 1) < 0.02, "quarter-wave resonance f=c/4L (Hz)", f, c / (4 * L));
 }
 
+// ---- analytic references ---------------------------------------------------------------------
+static double fannoParam(double M, double g) {           // Darcy f * L* / D for adiabatic pipe flow
+    return (1 - M * M) / (g * M * M) + (g + 1) / (2 * g) * std::log((g + 1) * M * M / (2 + (g - 1) * M * M));
+}
+static double areaRatio(double M, double g) {            // A / A* for isentropic flow
+    return (1 / M) * std::pow(2 / (g + 1) * (1 + 0.5 * (g - 1) * M * M), 0.5 * (g + 1) / (g - 1));
+}
+static double bisect(const std::function<double(double)> &f, double lo, double hi) {   // f decreasing
+    for (int i = 0; i < 100; ++i) { const double m = 0.5 * (lo + hi); (f(m) > 0 ? lo : hi) = m; }
+    return 0.5 * (lo + hi);
+}
+static void runTo(Pipe1D &p, double T) {
+    double t = 0;
+    while (t < T) { const double dt = std::min(p.stableDt(), T - t); p.step(dt); t += dt; }
+}
+
+// Adiabatic pipe with friction (Fanno flow): inlet Mach 0.3, f L / D = 1.
+static void fanno() {
+    const double g = 1.4, R = 287, D = 0.05, L = 1.0, f = 1.0 * D / L, p0 = 2e5, T0 = 300, M1 = 0.3;
+    const double M2 = bisect([&](double M) { return fannoParam(M, g) - (fannoParam(M1, g) - f * L / D); }, 0.3, 0.99);
+    const double p1 = p0 * std::pow(1 + 0.5 * (g - 1) * M1 * M1, -g / (g - 1));
+    const double p2 = p1 * (M1 / M2) * std::sqrt((2 + (g - 1) * M1 * M1) / (2 + (g - 1) * M2 * M2));
+    const int N = 200;
+    Pipe1D p(N, L, g, R);
+    p.setArea([&](double) { return M_PI * D * D / 4; });
+    p.setFriction(f);
+    p.setLeft(Pipe1D::End::Inflow, p0, T0);
+    p.setRight(Pipe1D::End::BackPressure, p2);
+    for (int i = 0; i < N; ++i) p.setPrimitive(i, p1 / (R * T0), M1 * 340, p1);
+    runTo(p, 0.5);
+    check(std::abs(p.mach(0) / M1 - 1) < 0.03, "Fanno inlet Mach", p.mach(0), M1);
+    check(std::abs(p.mach(N - 1) / M2 - 1) < 0.03, "Fanno outlet Mach", p.mach(N - 1), M2);
+    const double q0 = p.rho(0) * p.vel(0), q1 = p.rho(N / 2) * p.vel(N / 2);
+    check(std::abs(q1 / q0 - 1) < 0.01, "Fanno mass flux constant along pipe", q1, q0);
+}
+
+// Subsonic converging-diverging duct: Mach follows the isentropic area relation.
+static void nozzle() {
+    const double g = 1.4, R = 287, L = 1.0, p0 = 1.5e5, T0 = 300, Mexit = 0.4;
+    auto A = [&](double x) { return 0.7 + 0.3 * (2 * x / L - 1) * (2 * x / L - 1); };
+    const double aStar = A(L) / areaRatio(Mexit, g);
+    const double pb = p0 * std::pow(1 + 0.5 * (g - 1) * Mexit * Mexit, -g / (g - 1));
+    const int N = 200;
+    Pipe1D p(N, L, g, R);
+    p.setArea(A);
+    p.setLeft(Pipe1D::End::Inflow, p0, T0);
+    p.setRight(Pipe1D::End::BackPressure, pb);
+    for (int i = 0; i < N; ++i) p.setPrimitive(i, pb / (R * T0), 5.0, pb);
+    runTo(p, 0.5);
+    double worst = 0, flux = 0, fluxSpread = 0;
+    for (int i = 5; i < N - 5; i += 10) {
+        const double x = (i + 0.5) * L / N, target = A(x) / aStar;
+        double lo = 0.05, hi = 1.0;                              // subsonic branch: A/A* decreases with M
+        for (int k = 0; k < 100; ++k) { const double m = 0.5 * (lo + hi); (areaRatio(m, g) > target ? lo : hi) = m; }
+        worst = std::max(worst, std::abs(p.mach(i) / (0.5 * (lo + hi)) - 1));
+        const double q = p.rho(i) * p.vel(i) * p.area(i);
+        if (flux == 0) flux = q;
+        fluxSpread = std::max(fluxSpread, std::abs(q / flux - 1));
+    }
+    check(worst < 0.03, "nozzle Mach vs area relation (max rel err)", worst, 0.0);
+    check(fluxSpread < 0.01, "nozzle mass flow constant (max spread)", fluxSpread, 0.0);
+}
+
+// Closed pipe, hot gas, cold wall: T relaxes exponentially with tau = rho cv D / (4 h).
+static void wallCooling() {
+    const double g = 1.4, R = 287, D = 0.05, rho0 = 1.2, T0 = 400, Tw = 300, h = 50;
+    const double tau = rho0 * (R / (g - 1)) * D / (4 * h);
+    Pipe1D p(20, 1.0, g, R);
+    p.setArea([&](double) { return M_PI * D * D / 4; });
+    p.setWallHeat(h, Tw);
+    for (int i = 0; i < 20; ++i) p.setPrimitive(i, rho0, 0, rho0 * R * T0);
+    runTo(p, tau);
+    const double want = Tw + (T0 - Tw) * std::exp(-1.0);
+    check(std::abs(p.temperature(10) / want - 1) < 0.005, "wall cooling T(tau)", p.temperature(10), want);
+}
+
+// Resting gas must stay at rest in a varying-area pipe; closed pipe must conserve mass.
+static void restAndMass() {
+    const int N = 100;
+    Pipe1D rest(N, 1.0, 1.4), mass(N, 1.0, 1.4);
+    auto A = [](double x) { return 0.7 + 0.3 * (2 * x - 1) * (2 * x - 1); };
+    rest.setArea(A); mass.setArea(A);
+    for (int i = 0; i < N; ++i) {
+        rest.setPrimitive(i, 1.2, 0, 101325.0);
+        const double x = (i + 0.5) / N;
+        mass.setPrimitive(i, 1.2, 0, 101325.0 * (1 + 0.3 * std::exp(-200 * (x - 0.3) * (x - 0.3))));
+    }
+    const double m0 = mass.mass();
+    runTo(rest, 0.05); runTo(mass, 0.05);
+    double umax = 0;
+    for (int i = 0; i < N; ++i) umax = std::max(umax, std::abs(rest.vel(i)));
+    check(umax < 1e-9, "rest state in varying area stays at rest (m/s)", umax, 0.0);
+    check(std::abs(mass.mass() / m0 - 1) < 1e-12, "closed pipe conserves mass (rel change)", std::abs(mass.mass() / m0 - 1), 0.0);
+}
+
 int main() {
     sod();
     quarterWave();
+    fanno();
+    nozzle();
+    wallCooling();
+    restAndMass();
     std::puts(failures ? "FAILED" : "ALL OK");
     return failures;
 }
