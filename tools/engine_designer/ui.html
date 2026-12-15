@@ -124,7 +124,7 @@ function renderEngine(doc) {
   if (mode === 'simple') {
     $('engineSub').textContent = 'Quelques réglages globaux ; le reste est mis à l\'échelle de façon cohérente (rapport volumétrique conservé).';
     box.append(
-      slider('Cylindrée', 'Alésage, course, conduits et soupapes suivent.', Math.max(0.4, d0 / 3).toFixed(1), (d0 * 3).toFixed(1), 0.05, sp.displacementL ?? +d0.toFixed(2), v => v.toFixed(2) + ' L', v => { sp.displacementL = v; edits = {}; }),
+      slider('Cylindrée', 'Alésage, course, conduits et soupapes suivent. Plage vérifiée au simulateur : −10 % à +50 % du modèle (en dessous, des moteurs divergent).', (d0 * 0.9).toFixed(2), (d0 * 1.5).toFixed(2), 0.05, sp.displacementL ?? +d0.toFixed(2), v => v.toFixed(2) + ' L', v => { sp.displacementL = v; edits = {}; }),
       slider('Zone rouge', 'Le limiteur de l\'ECU suit.', 3000, 12000, 100, sp.redlineRpm ?? (D.parse(base.text).fields.find(f => f.key === 'redline')?.value || 6500), v => Math.round(v) + ' tr/min', v => { sp.redlineRpm = v; }),
       slider('Caractère des cames', 'Gauche : couple en bas. Droite : puissance en haut.', -1, 1, 0.05, sp.camBias ?? 0, v => (v < -0.05 ? 'couple ' : v > 0.05 ? 'puissance ' : 'neutre ') + (v * 20).toFixed(0) + '°', v => { sp.camBias = v; }),
       slider('Longueur d\'échappement', 'Multiplie tous les tubes primaires.', 0.5, 1.8, 0.05, sp.headerScale ?? 1, v => '×' + v.toFixed(2), v => { sp.headerScale = v; }),
