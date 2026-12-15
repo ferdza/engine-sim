@@ -88,11 +88,41 @@ static void closedNetwork() {
     check(std::abs(e1 / e0 - 1) < 1e-3, "closed T network: energy drift (relative)", std::abs(e1 / e0 - 1), 0.0);
 }
 
+// Two streams at 300 K and 600 K merge into one pipe: the mixed stagnation temperature must be the
+// mass-weighted mean (energy conservation), and mass must balance.
+static void mixing() {
+    const int N = 100;
+    const double pIn = 1.5e5, pOut = 1.2e5, T1 = 300, T2 = 600;
+    Pipe1D a(N, 1.0, g, R), b(N, 1.0, g, R), c(N, 1.0, g, R);
+    a.setArea([](double) { return 1.0; }); b.setArea([](double) { return 1.0; }); c.setArea([](double) { return 2.0; });
+    a.setLeft(Pipe1D::End::Inflow, pIn, T1); b.setLeft(Pipe1D::End::Inflow, pIn, T2);
+    c.setRight(Pipe1D::End::BackPressure, pOut);
+    Junction1D j; j.connect(a, true); j.connect(b, true); j.connect(c, false);
+    for (int i = 0; i < N; ++i) {
+        a.setPrimitive(i, pOut / (R * T1), 20, pOut); b.setPrimitive(i, pOut / (R * T2), 20, pOut);
+        c.setPrimitive(i, pOut / (R * 450), 20, pOut);
+    }
+    double t = 0;
+    while (t < 0.3) {
+        const double dt = std::min({a.stableDt(), b.stableDt(), c.stableDt()});
+        j.apply(); a.step(dt); b.step(dt); c.step(dt); t += dt;
+    }
+    const double cp = g * R / (g - 1);
+    const double ma = a.rho(N - 1) * a.vel(N - 1), mb = b.rho(N - 1) * b.vel(N - 1);   // area 1 each
+    const int k = N / 2;
+    const double mc = c.rho(k) * c.vel(k) * 2.0;
+    const double T0c = c.temperature(k) + 0.5 * c.vel(k) * c.vel(k) / cp;
+    const double want = (ma * T1 + mb * T2) / (ma + mb);
+    check(std::abs(mc / (ma + mb) - 1) < 0.01, "mixing: mass in = mass out", mc, ma + mb);
+    check(std::abs(T0c / want - 1) < 0.015, "mixing: outlet stagnation T = mass-weighted mean", T0c, want);
+}
+
 int main() {
     pulseAtJunction("area step 1 -> 0.5", 1.0, {0.5});
     pulseAtJunction("T split 1 -> (1, 1)", 1.0, {1.0, 1.0});
     pulseAtJunction("matched T 1 -> (0.5, 0.5)", 1.0, {0.5, 0.5});
     closedNetwork();
+    mixing();
     std::puts(failures ? "FAILED" : "ALL OK");
     return failures;
 }

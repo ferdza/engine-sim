@@ -47,6 +47,7 @@ class Pipe1D {
         double area(int i) const { return m_aC[i + 2]; }
         double dx() const { return m_dx; }
         double gamma() const { return m_gamma; }
+        double gasConstant() const { return m_R; }
 
         // State of the interior cell next to an end, for junction coupling.
         struct EndData { double rho, u, p, area; };
