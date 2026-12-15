@@ -1,0 +1,13 @@
+# rpm, torque_Nm, power_kW, us_per_step
+1000, 157.53, 16.50, 21.42   [engine rpm 1000, throttle 0.000, manifold 101.3 kPa, ignition 1]
+1500, 159.49, 25.05, 21.16   [engine rpm 1500, throttle 0.000, manifold 100.9 kPa, ignition 1]
+2000, 168.54, 35.30, 21.21   [engine rpm 2000, throttle 0.000, manifold 101.2 kPa, ignition 1]
+2500, 183.18, 47.96, 21.26   [engine rpm 2500, throttle 0.000, manifold 101.1 kPa, ignition 1]
+3000, 212.45, 66.74, 21.39   [engine rpm 3000, throttle 0.000, manifold 100.8 kPa, ignition 1]
+3500, 214.83, 78.74, 21.39   [engine rpm 3500, throttle 0.000, manifold 100.7 kPa, ignition 1]
+4000, 221.38, 92.73, 21.58   [engine rpm 4000, throttle 0.000, manifold 100.3 kPa, ignition 1]
+4500, 228.79, 107.81, 21.67   [engine rpm 4500, throttle 0.000, manifold 100.1 kPa, ignition 1]
+5000, 224.96, 117.79, 21.40   [engine rpm 5000, throttle 0.000, manifold 100.0 kPa, ignition 1]
+5500, 211.15, 121.61, 21.61   [engine rpm 5500, throttle 0.000, manifold 99.9 kPa, ignition 1]
+6000, 200.27, 125.83, 21.68   [engine rpm 6000, throttle 0.000, manifold 99.8 kPa, ignition 1]
+6500, 186.65, 127.05, 21.93   [engine rpm 6500, throttle 0.000, manifold 99.6 kPa, ignition 1]

@@ -36,6 +36,8 @@ public:
     void releaseSimulation();
 
     virtual void startFrame(double dt);
+    // Run exactly `steps` steps next, ignoring audio latency (for headless runs with no audio consumer).
+    void startFixedSteps(int steps);
     bool simulateStep();
     virtual double getTotalExhaustFlow() const;
     int readAudioOutput(int samples, int16_t *target);

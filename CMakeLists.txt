@@ -191,6 +191,12 @@ if (PIRANHA_ENABLED)
         piranha)
 endif (PIRANHA_ENABLED)
 
+if (PIRANHA_ENABLED)
+    add_executable(engine-sim-headless src/headless_main.cpp)
+    target_link_libraries(engine-sim-headless engine-sim engine-sim-script-interpreter)
+    target_include_directories(engine-sim-headless PUBLIC dependencies/submodules)
+endif (PIRANHA_ENABLED)
+
 if (DISCORD_ENABLED)
     add_library(discord STATIC
         # Source files
