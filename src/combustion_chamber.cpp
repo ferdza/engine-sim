@@ -115,7 +115,7 @@ void CombustionChamber::initialize(const Parameters &params) {
         const int cells = std::max(4, (int)std::ceil(exhaustTubeLength / 0.06));
         m_primary = new Pipe1D(cells, exhaustTubeLength, 1.4, constants::R / units::AirMolecularMass);
         m_primary->setArea([exhaustRunnerCrossSection](double) { return exhaustRunnerCrossSection; });
-        m_primary->setFriction(0.03);
+        m_primary->setFriction(std::getenv("ES_PRIMARY_F") ? std::atof(std::getenv("ES_PRIMARY_F")) : 0.02);
         const double T = units::celcius(25.0), p = units::pressure(1.0, units::atm);
         for (int i = 0; i < cells; ++i) m_primary->setPrimitive(i, p * units::AirMolecularMass / (constants::R * T), 0.0, p);
     }

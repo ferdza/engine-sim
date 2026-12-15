@@ -443,5 +443,18 @@ void PistonEngineSimulator::writeToSynthesizer() {
             * (1 / (exhaustLength * exhaustLength));
     }
 
+    // Open-end volume flow of a 1-D tailpipe is the physical source. The synthesizer differentiates its input and
+    // levels the output, but its noise parameters are relative to the signal, so match the old signal's RMS.
+    // shortcut: monopole at the open end only, no radiation directivity or distance.
+    static double emaOld[8] = {}, emaNew[8] = {};
+    for (int i = 0; i < exhaustSystemCount && i < 8; ++i) {
+        ExhaustSystem *es = m_engine->getExhaustSystem(i);
+        if (!es->hasTail()) continue;
+        const double sig = es->takeOutflow() / timestep;
+        emaOld[i] += 1e-4 * (m_exhaustFlowStagingBuffer[i] * m_exhaustFlowStagingBuffer[i] - emaOld[i]);
+        emaNew[i] += 1e-4 * (sig * sig - emaNew[i]);
+        m_exhaustFlowStagingBuffer[i] = (emaNew[i] > 1e-30) ? sig * std::sqrt(emaOld[i] / emaNew[i]) : 0.0;
+    }
+
     synthesizer().writeInput(m_exhaustFlowStagingBuffer);
 }

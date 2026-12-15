@@ -62,7 +62,7 @@ void ExhaustSystem::initialize(const Parameters &params) {
             m_tail = new Pipe1D(cells, L, 1.4, constants::R / units::AirMolecularMass);
             const double area = params.collectorCrossSectionArea;
             m_tail->setArea([area](double) { return area; });
-            m_tail->setFriction(0.03);
+            m_tail->setFriction(0.02);
             m_tail->setRight(Pipe1D::End::BackPressure, units::pressure(1.0, units::atm));
             for (int i = 0; i < cells; ++i) {
                 const double T = units::celcius(25.0), p = units::pressure(1.0, units::atm);
@@ -92,6 +92,7 @@ void ExhaustSystem::stepTail(double dt) {
     if (dn > 0) m_system.loseN(dn, m_system.kineticEnergyPerMol());
     else if (dn < 0) m_system.gainN(-dn, ePerMol, m_system.mix());
     m_flow += -right / units::AirMolecularMass;   // moles leaving the pipe end (negative = out, as before)
+    m_outflowStep += right / units::AirMolecularMass;
 }
 
 void ExhaustSystem::process(double dt) {

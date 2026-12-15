@@ -65,6 +65,11 @@ class ExhaustSystem : public Part {
         Pipe1D *m_tail = nullptr;
         double m_tailAcc = 0;
         void stepTail(double dt);
+        double m_outflowStep = 0;   // moles that left the open end since the last takeOutflow()
+
+    public:
+        bool hasTail() const { return m_tail != nullptr; }
+        double takeOutflow() { const double v = m_outflowStep; m_outflowStep = 0; return v; }
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */
