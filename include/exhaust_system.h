@@ -6,6 +6,8 @@
 #include "gas_system.h"
 #include "impulse_response.h"
 
+class Pipe1D;
+
 class ExhaustSystem : public Part {
     friend class Engine;
 
@@ -58,6 +60,11 @@ class ExhaustSystem : public Part {
         int m_index;
 
         double m_flow;
+
+        // Optional 1-D tailpipe (env ES_TAILPIPE=<length m>): replaces the lumped outlet restriction.
+        Pipe1D *m_tail = nullptr;
+        double m_tailAcc = 0;
+        void stepTail(double dt);
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */

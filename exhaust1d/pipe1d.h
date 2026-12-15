@@ -64,6 +64,9 @@ class Pipe1D {
             return m;
         }
 
+        // Mass that crossed the left / right end face since the last call (kg, + toward +x); resets the counters.
+        void takeFluxes(double &left, double &right) { left = m_fluxL; right = m_fluxR; m_fluxL = m_fluxR = 0; }
+
         // Largest stable step for the current state.
         double stableDt(double cfl = 0.5) const {
             double s = 1e-12;
@@ -96,6 +99,8 @@ class Pipe1D {
             // a solid wall passes no mass or energy; only the pressure force (exact conservation)
             if (m_left.type == End::Wall) f[0].rho = f[0].E = 0;
             if (m_right.type == End::Wall) f[n].rho = f[n].E = 0;
+            m_fluxL += dt * m_aF[2] * f[0].rho;        // kg through the end faces, positive toward +x
+            m_fluxR += dt * m_aF[n + 2] * f[n].rho;
             for (int j = 0; j < n; ++j) {
                 const int i = j + 2;
                 const double am = m_aF[i], ap = m_aF[i + 1], ac = m_aC[i], k = dt / m_dx;
@@ -191,6 +196,7 @@ class Pipe1D {
             }
         }
 
+        double m_fluxL = 0, m_fluxR = 0;
         int m_n;
         double m_len, m_dx, m_gamma, m_R;
         double m_f = 0, m_h = 0, m_tw = 300;

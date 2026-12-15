@@ -1,6 +1,9 @@
 #include "../include/exhaust_system.h"
 
 #include "../include/units.h"
+#include "../exhaust1d/pipe1d.h"
+
+#include <cstdlib>
 
 ExhaustSystem::ExhaustSystem() {
     m_primaryFlowRate = 0;
@@ -51,10 +54,44 @@ void ExhaustSystem::initialize(const Parameters &params) {
     m_impulseResponse = params.impulseResponse;
     m_length = params.length;
     m_primaryTubeLength = params.primaryTubeLength;
+
+    if (const char *env = std::getenv("ES_TAILPIPE")) {
+        const double L = std::atof(env);
+        if (L > 0.05 && params.collectorCrossSectionArea > 0) {
+            const int cells = std::max(6, (int)std::ceil(L / 0.08));
+            m_tail = new Pipe1D(cells, L, 1.4, constants::R / units::AirMolecularMass);
+            const double area = params.collectorCrossSectionArea;
+            m_tail->setArea([area](double) { return area; });
+            m_tail->setFriction(0.03);
+            m_tail->setRight(Pipe1D::End::BackPressure, units::pressure(1.0, units::atm));
+            for (int i = 0; i < cells; ++i) {
+                const double T = units::celcius(25.0), p = units::pressure(1.0, units::atm);
+                m_tail->setPrimitive(i, p * units::AirMolecularMass / (constants::R * T), 0.0, p);
+            }
+        }
+    }
 }
 
 void ExhaustSystem::destroy() {
-    /* void */
+    delete m_tail;
+    m_tail = nullptr;
+}
+
+// Advance the tailpipe and exchange mass with the collector node (which loses/gains gas at its own energy
+// per mol, as GasSystem::flow does). shortcut: no momentum exchange with the node, constant gamma.
+void ExhaustSystem::stepTail(double dt) {
+    m_tail->setLeft(Pipe1D::End::Inflow, std::max(m_system.pressure(), 1.0), std::max(m_system.temperature(), 200.0));
+    m_tail->step(dt);
+
+    double left, right;
+    m_tail->takeFluxes(left, right);
+    double dn = left / units::AirMolecularMass;   // moles from the node into the pipe
+    if (dn > 0) dn = std::min(dn, 0.5 * m_system.n());
+    else dn = std::max(dn, -0.5 * m_system.n());
+    const double ePerMol = GasSystem::kineticEnergyPerMol(m_tail->temperature(0), m_system.degreesOfFreedom());
+    if (dn > 0) m_system.loseN(dn, m_system.kineticEnergyPerMol());
+    else if (dn < 0) m_system.gainN(-dn, ePerMol, m_system.mix());
+    m_flow += -right / units::AirMolecularMass;   // moles leaving the pipe end (negative = out, as before)
 }
 
 void ExhaustSystem::process(double dt) {
@@ -74,7 +111,18 @@ void ExhaustSystem::process(double dt) {
     flowParams.system_1 = &m_system;
     flowParams.k_flow = m_outletFlowRate;
 
-    m_flow = m_system.flow(flowParams);
+    if (m_tail != nullptr) {
+        m_flow = 0;
+        m_tailAcc += dt;
+        const double h = m_tail->stableDt(0.8);
+        while (m_tailAcc >= h) {
+            stepTail(h);
+            m_tailAcc -= h;
+        }
+    }
+    else {
+        m_flow = m_system.flow(flowParams);
+    }
 
     m_system.dissipateExcessVelocity();
     m_system.updateVelocity(dt, m_velocityDecay);
